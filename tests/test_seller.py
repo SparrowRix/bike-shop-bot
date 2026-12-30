@@ -141,3 +141,25 @@ def test_data_survives_restart(tmp_path):
     second = Database(path)
     assert second.open_orders()[0]["product_name"] == "Qulf"
     second.close()
+
+
+FILE = {"file_id": "f", "file_unique_id": "u"}
+
+
+@pytest.mark.parametrize("content", [
+    {"video_note": FILE | {"length": 1, "duration": 40}},
+    {"document": FILE | {"mime_type": "video/mp4"}},
+])
+async def test_round_video_and_video_file_start_adding(client, content):
+    origin = {"type": "channel", "date": 1, "message_id": 78,
+              "chat": {"id": -100, "type": "channel", "title": "V", "username": "velikolaman"}}
+    await client.send(OWNER, forward_origin=origin, **content)
+    assert kb.NewCb(section="bike").pack() in client.buttons()
+    await fill_bike(client)
+    await client.press(OWNER, kb.DraftCb(action="save"))
+    assert client.db.list_products(10, 0)[0]["video_url"] == "https://t.me/velikolaman/78"
+
+
+async def test_other_files_do_not_start_adding(client):
+    await client.send(OWNER, document=FILE | {"mime_type": "application/pdf"})
+    assert "Sotuvchi bo'limi" in client.all_text(OWNER)

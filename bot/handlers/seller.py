@@ -91,7 +91,7 @@ def channel_link(message: Message) -> str | None:
     return None
 
 
-@router.message(StateFilter(None), F.video)
+@router.message(StateFilter(None), F.video | F.video_note | F.document.mime_type.startswith("video/"))
 async def add_from_video(message: Message, state: FSMContext) -> None:
     link = channel_link(message)
     await state.update_data(video_url=link)
