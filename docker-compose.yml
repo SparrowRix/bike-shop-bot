@@ -8,7 +8,39 @@ services:
       DB_PATH: /data/shop.db
     volumes:
       - bot-data:/data
+      - telegram-files:/var/lib/telegram-bot-api:ro
+    group_add:
+      - "101" # telegram-api yuklagan fayllarni o'qish uchun
+    restart: unless-stopped
+
+  # 20 MB dan katta videolar uchun. Faqat .env da COMPOSE_PROFILES=bigvideo bo'lsa ishlaydi.
+  telegram-api:
+    image: aiogram/telegram-bot-api:10.5
+    profiles: [bigvideo]
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_LOCAL: "1"
+    volumes:
+      - telegram-files:/var/lib/telegram-bot-api
+    restart: unless-stopped
+
+  # Telegram serveri yuklangan fayllarni o'zi o'chirmaydi: 2 kundan eskilari tozalanadi.
+  telegram-cleanup:
+    image: aiogram/telegram-bot-api:10.5
+    profiles: [bigvideo]
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          find /var/lib/telegram-bot-api -type f \( -path '*/videos/*' -o -path '*/video_notes/*' -o -path '*/documents/*' \) -mtime +1 -delete
+          sleep 21600
+        done
+    network_mode: none
+    volumes:
+      - telegram-files:/var/lib/telegram-bot-api
     restart: unless-stopped
 
 volumes:
   bot-data:
+  telegram-files:

@@ -57,7 +57,8 @@ class VideoWorker:
         return True
 
     async def download(self, file_id: str) -> bytes:
-        file = await self.bot.get_file(file_id)
+        # O'z serverimiz faylni shu so'rov paytida yuklaydi, katta video uchun vaqt kerak.
+        file = await self.bot.get_file(file_id, request_timeout=300)
         buffer = await self.bot.download_file(file.file_path, timeout=120)
         return buffer.read()
 

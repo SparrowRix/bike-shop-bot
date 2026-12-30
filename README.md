@@ -33,7 +33,7 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 |---|---|
 | `BOT_TOKEN` | Bot tokeni |
 | `OWNER_ID` | Sotuvchining Telegram ID raqami |
-| `MAX_VIDEO_MB` | Video hajmi chegarasi, standart 20. Telegram bundan kattasini botga bermaydi |
+| `MAX_VIDEO_MB` | Video hajmi chegarasi, standart 20. Kattasi uchun "Katta videolar" qismiga qarang |
 | `GEMINI_API_KEY` | Video tahlili kaliti. Bo'sh bo'lsa, ma'lumot qo'lda kiritiladi |
 | `GEMINI_MODEL` | Standart `gemini-helium`, bepul tarifda ishlaydi |
 
@@ -50,6 +50,31 @@ Narx aniqligini tekshirish uchun papkaga videolarni va `narxlar.csv` ni (`video1
 ```sh
 docker compose run --rm -v "./videolar:/videos:ro" bot python -m bot.check_videos /videos
 ```
+
+## Katta videolar (20 MB dan ortiq)
+
+Telegram buluti botga 20 MB dan katta faylni bermaydi. Kattaroq video uchun o'z serverimizda rasmiy Bot API serveri ishlaydi:
+
+1. [my.telegram.org/apps](https://my.telegram.org/apps) da ilova oching, `api_id` va `api_hash` ni oling. Ularni hech kimga bermang.
+2. `.env` ga yozing:
+
+```
+MAX_VIDEO_MB=50
+TELEGRAM_API_ID=...
+TELEGRAM_API_HASH=...
+TELEGRAM_API_URL=http://telegram-api:8081
+COMPOSE_PROFILES=bigvideo
+```
+
+3. Botni o'z serverimizga o'tkazing (bir marta):
+
+```sh
+docker compose stop bot
+docker compose run --rm bot python -m bot.use_local_api
+docker compose up -d
+```
+
+O'tgandan keyin 10 daqiqa davomida Telegram bulutiga qaytib bo'lmaydi. Yuklangan videolar 1-2 kunda o'chiriladi.
 
 ## Testlar
 
