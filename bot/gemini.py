@@ -128,9 +128,11 @@ class Gemini:
                 finally:
                     await self._delete(session, file)
         except (aiohttp.ClientError, asyncio.TimeoutError) as error:
-            raise GeminiRetry("Gemini bilan aloqa uzildi") from error
+            raise GeminiRetry(f"Gemini bilan aloqa uzildi ({type(error).__name__}: {error})") from error
+        except ValueError as error:
+            raise GeminiRetry("Gemini JSON bo'lmagan javob qaytardi") from error
 
-    async def _json(self, response: aiohttp.ClientResponse) -> dict:
+    async def _check(self, response: aiohttp.ClientResponse) -> None:
         if response.status == 429 or response.status >= 500:
             raise GeminiRetry(f"Gemini vaqtincha javob bermadi ({response.status})")
         if response.status in (401, 403):
@@ -138,7 +140,10 @@ class Gemini:
         if response.status >= 400:
             log.error("Gemini %s: %s", response.status, (await response.text())[:500])
             raise GeminiError(f"Gemini so'rovni rad etdi ({response.status})")
-        return await response.json()
+
+    async def _json(self, response: aiohttp.ClientResponse) -> dict:
+        await self._check(response)
+        return await response.json(content_type=None)
 
     async def _upload(self, session: aiohttp.ClientSession, video: bytes, mime_type: str) -> dict:
         start = {
@@ -149,7 +154,7 @@ class Gemini:
         }
         url = f"{self.base_url}/upload/v1beta/files"
         async with session.post(url, headers=start, json={"file": {"display_name": "video"}}) as response:
-            await self._json(response)
+            await self._check(response)  # javob tanasi bo'sh, manzil sarlavhada keladi
             upload_url = response.headers.get("X-Goog-Upload-URL")
         if not upload_url:
             raise GeminiRetry("Gemini yuklash manzilini bermadi")

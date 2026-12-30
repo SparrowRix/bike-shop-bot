@@ -54,7 +54,7 @@ async def server():
         assert request.headers["x-goog-api-key"] == "secret"
         if request.path == "/upload/v1beta/files":
             assert request.headers["X-Goog-Upload-Header-Content-Length"] == "5"
-            return web.json_response({}, headers={"X-Goog-Upload-URL": str(request.url.with_path("/put"))})
+            return web.Response(text="", headers={"X-Goog-Upload-URL": str(request.url.with_path("/put"))})  # haqiqiy API kabi JSON emas
         if request.path == "/put":
             assert await request.read() == b"video"
             return web.json_response({"file": file()})
