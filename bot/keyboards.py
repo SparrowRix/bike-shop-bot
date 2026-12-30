@@ -62,6 +62,15 @@ class DraftCb(CallbackData, prefix="drf"):
     action: str  # save | edit | back | cancel
 
 
+class VideoDraftCb(CallbackData, prefix="vdr"):
+    action: str  # save | edit | cancel
+    id: int
+
+
+class ManualCb(CallbackData, prefix="man"):
+    video: int
+
+
 class EditCb(CallbackData, prefix="edt"):
     field: str
 
@@ -152,11 +161,23 @@ def field_input(section: str, field: str, can_skip: bool) -> InlineKeyboardMarku
     return _markup(rows) if rows else None
 
 
-def review() -> InlineKeyboardMarkup:
+def _review(save: CallbackData, edit: CallbackData, cancel: CallbackData) -> InlineKeyboardMarkup:
     return _markup([
-        [_button("✅ Tasdiqlash", DraftCb(action="save")), _button("✏️ Tuzatish", DraftCb(action="edit"))],
-        [_button("❌ Bekor qilish", DraftCb(action="cancel"))],
+        [_button("✅ Tasdiqlash", save), _button("✏️ Tuzatish", edit)],
+        [_button("❌ Bekor qilish", cancel)],
     ])
+
+
+def review() -> InlineKeyboardMarkup:
+    return _review(*(DraftCb(action=action) for action in ("save", "edit", "cancel")))
+
+
+def video_draft(draft_id: int) -> InlineKeyboardMarkup:
+    return _review(*(VideoDraftCb(action=action, id=draft_id) for action in ("save", "edit", "cancel")))
+
+
+def manual_entry(video_id: int) -> InlineKeyboardMarkup:
+    return _markup([[_button("✍️ Qo'lda kiritish", ManualCb(video=video_id))]])
 
 
 def edit_fields(section: str) -> InlineKeyboardMarkup:

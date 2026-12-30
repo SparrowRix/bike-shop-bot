@@ -4,6 +4,8 @@ import logging
 from bot.app import create_bot, create_dispatcher, set_commands
 from bot.config import load_config
 from bot.db import Database
+from bot.gemini import Gemini
+from bot.worker import VideoWorker
 
 
 async def main() -> None:
@@ -12,10 +14,19 @@ async def main() -> None:
     db = Database(config.db_path)
     bot = create_bot(config)
     dp = create_dispatcher(config, db)
+    worker = None
     try:
         await set_commands(bot, config)
+        if config.gemini_api_key:
+            gemini = Gemini(config.gemini_api_key, config.gemini_model)
+            worker = asyncio.create_task(VideoWorker(bot, db, config, gemini).run())
+        else:
+            logging.warning("GEMINI_API_KEY kiritilmagan: video tahlili o'chiq, ma'lumot qo'lda kiritiladi")
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
         await bot.session.close()
         db.close()
 

@@ -3,8 +3,8 @@ import time
 
 import pytest
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import CopyMessage, SendMessage
-from aiogram.types import Chat, Message, MessageId, Update
+from aiogram.methods import CopyMessage, GetChatMember, GetFile, SendMessage
+from aiogram.types import Chat, ChatMemberLeft, ChatMemberOwner, File, Message, MessageId, Update, User
 
 from bot.app import create_bot, create_dispatcher
 from bot.config import Config
@@ -25,6 +25,7 @@ class FakeSession(BaseSession):
         self.calls = []
         self.ids = itertools.count(1000)
         self.fail_for = {}
+        self.owned_channels = {-100}
 
     async def make_request(self, bot, method, timeout=None):
         error = self.fail_for.get(getattr(method, "chat_id", None))
@@ -36,10 +37,17 @@ class FakeSession(BaseSession):
             return Message(message_id=next(self.ids), date=int(time.time()), chat=chat, text=method.text).as_(bot)
         if isinstance(method, CopyMessage):
             return MessageId(message_id=next(self.ids))
+        if isinstance(method, GetFile):
+            return File(file_id=method.file_id, file_unique_id="u", file_path="videos/1.mp4")
+        if isinstance(method, GetChatMember):
+            user = User(id=method.user_id, is_bot=False, first_name="x")
+            if method.chat_id in self.owned_channels:
+                return ChatMemberOwner(user=user, is_anonymous=False)
+            return ChatMemberLeft(user=user)
         return True
 
     async def stream_content(self, *args, **kwargs):
-        yield b""
+        yield b"video"
 
     async def close(self):
         pass
@@ -108,6 +116,7 @@ def client(db):
     if _dispatcher is None:  # routerlar faqat bitta dispatcherga ulanadi
         _dispatcher = create_dispatcher(CONFIG, db)
     _dispatcher["db"] = db
+    _dispatcher["config"] = CONFIG
     _dispatcher.storage.storage.clear()
     session = FakeSession()
     return Client(_dispatcher, create_bot(CONFIG, session), session, db)

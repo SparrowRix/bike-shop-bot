@@ -90,6 +90,18 @@ def review_card(product: dict) -> str:
     return "\n".join(lines)
 
 
+def with_video(text: str, video_url: str | None) -> str:
+    return f'{text}\n<a href="{quote(video_url)}">▶️ Video</a>' if video_url else text
+
+
+def draft_card(product: dict) -> str:
+    """Videodan olingan ma'lumot. Narx qaysi so'zlardan olingani tekshirish uchun yoziladi."""
+    text = "🎬 <b>Videodan olindi, tekshiring</b>\n" + review_card(product)
+    if product.get("price_heard"):
+        text += f"\n\nNarx shu so'zlardan olindi: «{quote(product['price_heard'])}»"
+    return text
+
+
 def order_card(order: dict) -> str:
     title = "⏳ Oldindan buyurtma" if order["preorder"] else "🛒 Buyurtma"
     if order["status"] == "confirmed":

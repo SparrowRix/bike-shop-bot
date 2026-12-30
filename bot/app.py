@@ -38,7 +38,7 @@ def create_dispatcher(config: Config, db: Database) -> Dispatcher:
     dp = Dispatcher(storage=MemoryStorage(), config=config, db=db)
     dp.message.filter(F.chat.type == "private")
     # Sotuvchi oldin: uning buyruqlari xaridor oqimiga tushib ketmasin.
-    dp.include_routers(seller.router, customer.router)
+    dp.include_routers(seller.router, seller.channel_router, customer.router)
     return dp
 
 

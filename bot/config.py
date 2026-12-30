@@ -8,6 +8,8 @@ class Config:
     owner_id: int
     db_path: str = "data/shop.db"
     max_video_mb: int = 20
+    gemini_api_key: str = ""  # bo'sh bo'lsa, sotuvchi ma'lumotni qo'lda kiritadi
+    gemini_model: str = "gemini-helium"
 
 
 def _int(name: str, raw: str) -> int:
@@ -29,4 +31,6 @@ def load_config() -> Config:
         owner_id=_int("OWNER_ID", os.getenv("OWNER_ID", "").strip()),
         db_path=os.getenv("DB_PATH", "").strip() or "data/shop.db",
         max_video_mb=_int("MAX_VIDEO_MB", os.getenv("MAX_VIDEO_MB", "").strip() or "20"),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "").strip() or "gemini-helium",
     )

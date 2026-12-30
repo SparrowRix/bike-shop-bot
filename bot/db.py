@@ -1,4 +1,6 @@
+import json
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,6 +44,25 @@ CREATE TABLE IF NOT EXISTS relays (
     owner_message_id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS videos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id TEXT NOT NULL,
+    unique_id TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    video_url TEXT,
+    caption TEXT,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_try_at REAL NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS videos_queue ON videos(status, next_try_at);
+CREATE TABLE IF NOT EXISTS drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id INTEGER NOT NULL REFERENCES videos(id),
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new'
+);
 """
 
 PRODUCT_COLUMNS = (
@@ -76,15 +97,18 @@ class Database:
 
     # --- mahsulotlar ---
 
-    def add_product(self, values: dict) -> int:
+    def _insert_product(self, values: dict) -> int:
         columns = [c for c in PRODUCT_COLUMNS if c in values]
         marks = ", ".join("?" for _ in range(len(columns) + 1))
-        with self.conn:
-            cursor = self.conn.execute(
-                f"INSERT INTO products ({', '.join(columns)}, created_at) VALUES ({marks})",
-                [*(values[c] for c in columns), _now()],
-            )
+        cursor = self.conn.execute(
+            f"INSERT INTO products ({', '.join(columns)}, created_at) VALUES ({marks})",
+            [*(values[c] for c in columns), _now()],
+        )
         return cursor.lastrowid
+
+    def add_product(self, values: dict) -> int:
+        with self.conn:
+            return self._insert_product(values)
 
     def update_product(self, product_id: int, changes: dict) -> None:
         columns = [c for c in PRODUCT_COLUMNS if c in changes]
@@ -202,6 +226,99 @@ class Database:
                 "UPDATE orders SET status = 'rejected' WHERE id = ? AND status = 'new'", (order_id,)
             )
         return cursor.rowcount == 1
+
+    # --- video navbati va tasdiqlanmagan kartalar ---
+
+    def add_video(self, *, file_id: str, unique_id: str, mime_type: str, video_url: str | None,
+                  caption: str | None, queued: bool) -> int | None:
+        """Navbatda turgan video ikkinchi marta qo'shilmaydi: bunda None qaytadi."""
+        now = time.time()
+        with self.conn:
+            if self._one("SELECT id FROM videos WHERE unique_id = ? AND status = 'pending'", (unique_id,)):
+                return None
+            cursor = self.conn.execute(
+                "INSERT INTO videos (file_id, unique_id, mime_type, video_url, caption, status, next_try_at,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (file_id, unique_id, mime_type, video_url, caption, "pending" if queued else "manual", now, now),
+            )
+        return cursor.lastrowid
+
+    def get_video(self, video_id: int) -> dict | None:
+        return self._one("SELECT * FROM videos WHERE id = ?", (video_id,))
+
+    def next_video(self, now: float) -> dict | None:
+        return self._one(
+            "SELECT * FROM videos WHERE status = 'pending' AND next_try_at <= ? ORDER BY id LIMIT 1", (now,)
+        )
+
+    def _set_video(self, video_id: int, status: str) -> bool:
+        cursor = self.conn.execute(
+            "UPDATE videos SET status = ? WHERE id = ? AND status = 'pending'", (status, video_id)
+        )
+        return cursor.rowcount == 1
+
+    def fail_video(self, video_id: int) -> bool:
+        with self.conn:
+            return self._set_video(video_id, "failed")
+
+    def take_video_manually(self, video_id: int) -> None:
+        """Navbatdagi videoni tahlildan olib qo'yadi."""
+        with self.conn:
+            self._set_video(video_id, "manual")
+
+    def delay_video(self, video_id: int, next_try_at: float) -> bool:
+        with self.conn:
+            cursor = self.conn.execute(
+                "UPDATE videos SET attempts = attempts + 1, next_try_at = ? WHERE id = ? AND status = 'pending'",
+                (next_try_at, video_id),
+            )
+        return cursor.rowcount == 1
+
+    def finish_video(self, video_id: int, products: list[dict]) -> bool:
+        with self.conn:
+            if not self._set_video(video_id, "done"):
+                return False
+            self.conn.executemany(
+                "INSERT INTO drafts (video_id, data) VALUES (?, ?)",
+                [(video_id, json.dumps(product, ensure_ascii=False)) for product in products],
+            )
+        return True
+
+    def unsent_drafts(self) -> list[dict]:
+        rows = self._all("SELECT * FROM drafts WHERE status = 'new' ORDER BY id")
+        return [row | {"data": json.loads(row["data"])} for row in rows]
+
+    def mark_draft_sent(self, draft_id: int) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE drafts SET status = 'open' WHERE id = ? AND status = 'new'", (draft_id,))
+
+    def get_draft(self, draft_id: int) -> dict | None:
+        """Hali tasdiqlanmagan yoki bekor qilinmagan karta ma'lumoti."""
+        row = self._one("SELECT data FROM drafts WHERE id = ? AND status IN ('new', 'open')", (draft_id,))
+        return json.loads(row["data"]) if row else None
+
+    def update_draft(self, draft_id: int, data: dict) -> None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE drafts SET data = ? WHERE id = ?", (json.dumps(data, ensure_ascii=False), draft_id)
+            )
+
+    def _close_draft(self, draft_id: int, status: str) -> bool:
+        cursor = self.conn.execute(
+            "UPDATE drafts SET status = ? WHERE id = ? AND status IN ('new', 'open')", (status, draft_id)
+        )
+        return cursor.rowcount == 1
+
+    def save_draft(self, draft_id: int, values: dict) -> int | None:
+        """Kartani mahsulotga aylantiradi. Karta yopilgan bo'lsa, None qaytadi."""
+        with self.conn:
+            if not self._close_draft(draft_id, "saved"):
+                return None
+            return self._insert_product(values)
+
+    def cancel_draft(self, draft_id: int) -> bool:
+        with self.conn:
+            return self._close_draft(draft_id, "cancelled")
 
     # --- sozlamalar va savollar ---
 

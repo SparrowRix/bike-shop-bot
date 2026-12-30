@@ -33,7 +33,23 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 |---|---|
 | `BOT_TOKEN` | Bot tokeni |
 | `OWNER_ID` | Sotuvchining Telegram ID raqami |
-| `MAX_VIDEO_MB` | Video hajmi chegarasi, standart 20. 2-bosqichda ishlatiladi |
+| `MAX_VIDEO_MB` | Video hajmi chegarasi, standart 20. Telegram bundan kattasini botga bermaydi |
+| `GEMINI_API_KEY` | Video tahlili kaliti. Bo'sh bo'lsa, ma'lumot qo'lda kiritiladi |
+| `GEMINI_MODEL` | Standart `gemini-helium`, bepul tarifda ishlaydi |
+
+## Video tahlili
+
+1. [Google AI Studio](https://aistudio.google.com/apikey) da kalit oching, to'lov kartasini ulamang. Kalitni `.env` ga yozing.
+2. Botni kanalga administrator qiling. Sotuvchi ham shu kanalda administrator bo'lishi kerak, begona kanal videolari olinmaydi.
+3. Yangi video chiqsa yoki sotuvchi videoni botga forward qilsa, bot uni navbatga qo'yadi va tasdiqlash kartasini yuboradi.
+
+Bepul limit tugasa yoki servis javob bermasa, bot 36 soatgacha qayta urinadi. Bepul tarifda Google yuborilgan videolardan o'z mahsulotlarini yaxshilashda foydalanadi.
+
+Narx aniqligini tekshirish uchun papkaga videolarni va `narxlar.csv` ni (`video1.mp4;2500000`) qo'ying:
+
+```sh
+docker compose run --rm -v "./videolar:/videos:ro" bot python -m bot.check_videos /videos
+```
 
 ## Testlar
 
@@ -44,6 +60,6 @@ docker run --rm bike-shop-bot:test
 
 ## Hozirgi cheklovlar
 
-- Video hali avtomatik tahlil qilinmaydi (2-bosqich): sotuvchi ma'lumotni qo'lda kiritadi.
+- Video tahlili haqiqiy videolarda hali o'lchanmagan. Sotuvchi har bir kartani, ayniqsa narxni tekshirishi kerak.
 - Rama o'lchamidan mos bo'yni hisoblash jadvali taxminiy (`bot/catalog.py`), natijani sotuvchi tasdiqlaydi.
 - Bot qayta yonganda saqlangan ma'lumot qoladi, lekin yarim qolgan suhbat boshidan boshlanadi.

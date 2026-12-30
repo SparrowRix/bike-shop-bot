@@ -1,4 +1,7 @@
+import logging
+
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter, Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -12,6 +15,7 @@ from bot.config import Config
 from bot.db import Database
 from bot.handlers.common import replace_buttons
 
+log = logging.getLogger(__name__)
 router = Router(name="seller")
 PAGE = 10
 
@@ -24,6 +28,7 @@ HELP = (
     "/xaridor - botni xaridor ko'zi bilan ko'rish\n"
     "/bekor - boshlangan ishni to'xtatish\n\n"
     "Kanaldagi videoni shu yerga forward qilsangiz ham mahsulot qo'shish boshlanadi."
+    " Bot kanalda administrator bo'lsa, yangi videolarni o'zi oladi."
 )
 
 
@@ -95,12 +100,127 @@ def channel_link(message: Message) -> str | None:
     return None
 
 
-@router.message(StateFilter(None), F.video | F.video_note | F.document.mime_type.startswith("video/"))
-async def add_from_video(message: Message, state: FSMContext) -> None:
+IS_VIDEO = F.video | F.video_note | F.document.mime_type.startswith("video/")
+
+
+def store_video(message: Message, link: str | None, db: Database, config: Config) -> tuple[int | None, str]:
+    """Videoni bazaga yozadi. Video raqamini (navbatda bo'lsa None) va sotuvchiga xabarni qaytaradi."""
+    file = message.video or message.video_note or message.document
+    too_big = (file.file_size or 0) > config.max_video_mb * 1024 * 1024
+    queued = bool(config.gemini_api_key) and not too_big
+    video_id = db.add_video(
+        file_id=file.file_id, unique_id=file.file_unique_id, mime_type=getattr(file, "mime_type", None) or "video/mp4",
+        video_url=link, caption=message.caption, queued=queued,
+    )
+    if video_id is None:
+        return None, "Bu video allaqachon navbatda."
+    if queued:
+        return video_id, "🎬 Videoni oldim, tahlil qilyapman. Natijasini tasdiqlash uchun yuboraman."
+    if too_big:
+        return video_id, f"Video {config.max_video_mb} MB dan katta, uni tahlil qila olmayman."
+    return video_id, "Video tahlili yoqilmagan."
+
+
+@router.message(StateFilter(None, Draft), IS_VIDEO)
+async def add_from_video(message: Message, state: FSMContext, db: Database, config: Config) -> None:
+    busy = await state.get_state() is not None
+    if busy and not config.gemini_api_key:
+        raise SkipHandler  # qo'lda kiritish tugamagan
     link = channel_link(message)
-    await state.update_data(video_url=link)
-    note = "Video havolasi saqlanadi." if link else "Kanal havolasi topilmadi, uni keyin qo'lda yozasiz."
-    await message.answer(f"{note}\nQaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
+    video_id, text = store_video(message, link, db, config)
+    if video_id and db.get_video(video_id)["status"] == "manual":
+        text += "\nMa'lumotni qo'lda kiriting."
+        if not link:
+            text += " Kanal havolasi topilmadi, uni ham o'zingiz yozasiz."
+        if busy:
+            await message.answer(text, reply_markup=kb.manual_entry(video_id))
+            return
+        await state.update_data(video_url=link)
+        await message.answer(f"{text}\nQaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
+        return
+    await message.answer(text)
+
+
+@router.callback_query(kb.ManualCb.filter())
+async def manual_entry(call: CallbackQuery, callback_data: kb.ManualCb, state: FSMContext, db: Database) -> None:
+    video = db.get_video(callback_data.video)
+    if not video:
+        await call.answer("Video topilmadi.", show_alert=True)
+        return
+    await call.answer()
+    db.take_video_manually(video["id"])
+    await replace_buttons(call)
+    await state.clear()
+    await state.update_data(video_url=video["video_url"])
+    await call.message.answer("Qaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
+
+
+# --- kanal ---
+
+channel_router = Router(name="channel")
+
+
+@channel_router.channel_post(IS_VIDEO)
+async def channel_video(message: Message, bot: Bot, db: Database, config: Config) -> None:
+    # Begona odam botni o'z kanaliga qo'shib, bepul limitni sarflab qo'ymasin.
+    try:
+        member = await bot.get_chat_member(message.chat.id, config.owner_id)
+    except TelegramAPIError:
+        log.warning("Kanal %s da sotuvchining huquqini tekshirib bo'lmadi", message.chat.id)
+        return
+    if member.status not in ("creator", "administrator"):
+        log.warning("Kanal %s sotuvchiniki emas, video olinmadi", message.chat.id)
+        return
+    link = f"https://t.me/{message.chat.username}/{message.message_id}" if message.chat.username else None
+    video_id, text = store_video(message, link, db, config)
+    if video_id is None:
+        return
+    manual = db.get_video(video_id)["status"] == "manual"
+    try:
+        await bot.send_message(
+            config.owner_id, texts.with_video(f"Kanalda yangi video. {text}", link),
+            reply_markup=kb.manual_entry(video_id) if manual else None,
+        )
+    except TelegramAPIError:
+        log.exception("Kanaldagi video haqida sotuvchiga xabar bormadi")
+
+
+# --- videodan olingan kartalar ---
+
+@router.callback_query(kb.VideoDraftCb.filter())
+async def video_draft(call: CallbackQuery, callback_data: kb.VideoDraftCb, state: FSMContext, db: Database) -> None:
+    draft = db.get_draft(callback_data.id)
+    if not draft:
+        await call.answer("Bu karta allaqachon yopilgan.", show_alert=True)
+        return
+    if callback_data.action == "cancel":
+        db.cancel_draft(callback_data.id)
+        await call.answer("Bekor qilindi")
+        await replace_buttons(call)
+        return
+    missing = missing_fields(draft)
+    if callback_data.action == "save" and not missing:
+        product_id = db.save_draft(callback_data.id, draft)
+        await call.answer("Saqlandi")
+        await replace_buttons(call)
+        await call.message.answer(saved_text(db, product_id))
+        return
+    await call.answer()
+    await state.clear()
+    queue = missing if callback_data.action == "save" else []
+    await state.set_data(
+        {"draft": draft, "changes": {}, "product": None, "queue": queue, "video_draft": callback_data.id}
+    )
+    await ask_next(call.message, state)
+
+
+def missing_fields(draft: dict) -> list[str]:
+    return [field for field in FIELDS[draft["section"]] if field in REQUIRED and draft.get(field) is None]
+
+
+def saved_text(db: Database, product_id: int) -> str:
+    return ("✅ Katalogga qo'shildi. Xaridorga shunday ko'rinadi:\n\n"
+            + texts.product_card(db.get_product(product_id)))
 
 
 @router.callback_query(StateFilter(None), kb.NewCb.filter(F.section.in_(SECTIONS)))
@@ -136,25 +256,30 @@ async def show_review(message: Message, state: FSMContext) -> None:
     await message.answer(texts.review_card(draft) + "\n\nMa'lumot to'g'rimi?", reply_markup=kb.review())
 
 
-async def store_field(message: Message, state: FSMContext, values: dict) -> None:
+async def store_field(message: Message, state: FSMContext, db: Database, values: dict) -> None:
     data = await state.get_data()
-    await state.update_data(draft=data["draft"] | values, changes=data["changes"] | values)
+    draft = data["draft"] | values
+    if "price" in values:
+        draft.pop("price_heard", None)
+    await state.update_data(draft=draft, changes=data["changes"] | values)
+    if data.get("video_draft"):  # videodan kelgan karta tuzatilgan holda saqlanib tursin
+        db.update_draft(data["video_draft"], draft)
     await ask_next(message, state)
 
 
 @router.message(Draft.field, ~F.text.startswith("/"))
-async def field_text(message: Message, state: FSMContext) -> None:
+async def field_text(message: Message, state: FSMContext, db: Database) -> None:
     data = await state.get_data()
     try:
         values = parse_field(data["draft"]["section"], data["field"], message.text or "")
     except ValueError as error:
         await message.answer(str(error))
         return
-    await store_field(message, state, values)
+    await store_field(message, state, db, values)
 
 
 @router.callback_query(Draft.field, kb.ValueCb.filter())
-async def field_button(call: CallbackQuery, callback_data: kb.ValueCb, state: FSMContext) -> None:
+async def field_button(call: CallbackQuery, callback_data: kb.ValueCb, state: FSMContext, db: Database) -> None:
     data = await state.get_data()
     try:
         if callback_data.field != data["field"]:
@@ -164,17 +289,17 @@ async def field_button(call: CallbackQuery, callback_data: kb.ValueCb, state: FS
         await call.answer(str(error))
         return
     await call.answer()
-    await store_field(call.message, state, values)
+    await store_field(call.message, state, db, values)
 
 
 @router.callback_query(Draft.field, kb.SkipCb.filter())
-async def field_skip(call: CallbackQuery, callback_data: kb.SkipCb, state: FSMContext) -> None:
+async def field_skip(call: CallbackQuery, callback_data: kb.SkipCb, state: FSMContext, db: Database) -> None:
     field = (await state.get_data())["field"]
     if callback_data.field != field or field in REQUIRED:
         await call.answer("Bu savolga javob berilgan.")
         return
     await call.answer()
-    await store_field(call.message, state, empty_field(field))
+    await store_field(call.message, state, db, empty_field(field))
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "edit"))
@@ -204,26 +329,40 @@ async def edit_field(call: CallbackQuery, callback_data: kb.EditCb, state: FSMCo
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "save"))
 async def review_save(call: CallbackQuery, state: FSMContext, db: Database) -> None:
     data = await state.get_data()
+    draft, product_id = data["draft"], data["product"]
+    missing = missing_fields(draft)
+    if missing:
+        await call.answer()
+        await state.update_data(queue=missing)
+        await ask_next(call.message, state)
+        return
     await state.clear()
+    if product_id is None:
+        video_draft_id = data.get("video_draft")
+        product_id = db.save_draft(video_draft_id, draft) if video_draft_id else db.add_product(draft)
+        if product_id is None:
+            await call.answer("Bu karta allaqachon yopilgan.", show_alert=True)
+            return
+        await call.answer("Saqlandi")
+        await replace_buttons(call)
+        await call.message.answer(saved_text(db, product_id))
+        return
+    # Faqat o'zgargan maydonlar yoziladi: tuzatish paytida sotilgan bo'lsa, qoldiq buzilmaydi.
+    db.update_product(product_id, data["changes"])
     await call.answer("Saqlandi")
     await replace_buttons(call)
-    product_id = data["product"]
-    if product_id is None:
-        product_id = db.add_product(data["draft"])
-        title = "✅ Katalogga qo'shildi. Xaridorga shunday ko'rinadi:"
-    else:
-        # Faqat o'zgargan maydonlar yoziladi: tuzatish paytida sotilgan bo'lsa, qoldiq buzilmaydi.
-        db.update_product(product_id, data["changes"])
-        title = "✅ Yangilandi. Xaridorga shunday ko'rinadi:"
     product = db.get_product(product_id)
     if not product:
         await call.message.answer("Bu mahsulot o'chirilgan.")
         return
-    await call.message.answer(f"{title}\n\n{texts.product_card(product)}")
+    await call.message.answer(f"✅ Yangilandi. Xaridorga shunday ko'rinadi:\n\n{texts.product_card(product)}")
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "cancel"))
-async def review_cancel(call: CallbackQuery, state: FSMContext) -> None:
+async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database) -> None:
+    video_draft_id = (await state.get_data()).get("video_draft")
+    if video_draft_id:
+        db.cancel_draft(video_draft_id)
     await state.clear()
     await call.answer("Bekor qilindi")
     await replace_buttons(call)
