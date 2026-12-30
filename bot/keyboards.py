@@ -1,0 +1,215 @@
+from aiogram.filters.callback_data import CallbackData
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
+
+from bot.catalog import BRAKES, FIELDS, LABELS, SECTIONS, TYPES
+from bot.texts import DELIVERY, SETTINGS
+
+ANY = "any"
+
+
+# --- xaridor ---
+
+class SectionCb(CallbackData, prefix="sec"):
+    section: str
+
+
+class TypeCb(CallbackData, prefix="typ"):
+    section: str
+    type: str
+
+
+class PageCb(CallbackData, prefix="pg"):
+    section: str
+    type: str
+    height: int
+    offset: int
+
+
+class PickCb(CallbackData, prefix="pick"):
+    product: int
+    height: int
+
+
+class DeliveryCb(CallbackData, prefix="dlv"):
+    kind: str
+
+
+class MenuCb(CallbackData, prefix="menu"):
+    action: str  # home | terms | ask
+
+
+# --- sotuvchi ---
+
+class NewCb(CallbackData, prefix="new"):
+    section: str
+
+
+class ValueCb(CallbackData, prefix="val"):
+    field: str
+    value: str
+
+
+class SkipCb(CallbackData, prefix="skip"):
+    field: str
+
+
+class DraftCb(CallbackData, prefix="drf"):
+    action: str  # save | edit | back | cancel
+
+
+class EditCb(CallbackData, prefix="edt"):
+    field: str
+
+
+class ListCb(CallbackData, prefix="lst"):
+    offset: int
+
+
+class ProductCb(CallbackData, prefix="prd"):
+    action: str  # open | sold | other | edit | hide | hide_ok
+    id: int
+
+
+class OrderCb(CallbackData, prefix="ord"):
+    action: str  # sold | reject
+    id: int
+
+
+class SettingCb(CallbackData, prefix="set"):
+    key: str
+
+
+class SettingClearCb(CallbackData, prefix="setclr"):
+    key: str
+
+
+def _button(text: str, data: CallbackData) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=data.pack())
+
+
+def _markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _grid(buttons: list[InlineKeyboardButton], width: int = 2) -> list[list[InlineKeyboardButton]]:
+    return [buttons[i:i + width] for i in range(0, len(buttons), width)]
+
+
+def home() -> InlineKeyboardMarkup:
+    rows = [[_button(label, SectionCb(section=key))] for key, label in SECTIONS.items()]
+    rows.append([_button("ℹ️ Yetkazish, kafolat, to'lov", MenuCb(action="terms"))])
+    return _markup(rows)
+
+
+def types(section: str, keys: list[str]) -> InlineKeyboardMarkup:
+    buttons = [_button(TYPES[section][key], TypeCb(section=section, type=key)) for key in keys]
+    label = "Farqi yo'q" if section == "bike" else "Hammasi"
+    rows = _grid(buttons) + [[_button(label, TypeCb(section=section, type=ANY))]]
+    return _markup(rows)
+
+
+def pick(product: dict, height: int) -> InlineKeyboardMarkup:
+    label = "🛒 Tanlash" if product["stock"] else "⏳ Oldindan buyurtma"
+    return _markup([[_button(label, PickCb(product=product["id"], height=height))]])
+
+
+def after_results(next_page: PageCb | None) -> InlineKeyboardMarkup:
+    rows = [[_button("Yana ko'rsatish", next_page)]] if next_page else []
+    rows.append([_button("🏠 Bosh sahifa", MenuCb(action="home"))])
+    return _markup(rows)
+
+
+def delivery() -> InlineKeyboardMarkup:
+    return _markup([[_button(label, DeliveryCb(kind=key))] for key, label in DELIVERY.items()])
+
+
+def phone() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="📱 Raqamimni yuborish", request_contact=True)]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+def ask_seller() -> InlineKeyboardMarkup:
+    return _markup([[_button("Savolni sotuvchiga yuborish", MenuCb(action="ask"))]])
+
+
+def new_product() -> InlineKeyboardMarkup:
+    return _markup([[_button(label, NewCb(section=key))] for key, label in SECTIONS.items()])
+
+
+def field_input(section: str, field: str, can_skip: bool) -> InlineKeyboardMarkup | None:
+    options = {"type": TYPES[section], "brake": BRAKES}.get(field, {})
+    rows = _grid([_button(label, ValueCb(field=field, value=key)) for key, label in options.items()])
+    if can_skip:
+        rows.append([_button("Aniqlanmadi, o'tkazish", SkipCb(field=field))])
+    return _markup(rows) if rows else None
+
+
+def review() -> InlineKeyboardMarkup:
+    return _markup([
+        [_button("✅ Tasdiqlash", DraftCb(action="save")), _button("✏️ Tuzatish", DraftCb(action="edit"))],
+        [_button("❌ Bekor qilish", DraftCb(action="cancel"))],
+    ])
+
+
+def edit_fields(section: str) -> InlineKeyboardMarkup:
+    buttons = [_button(LABELS[field], EditCb(field=field)) for field in FIELDS[section]]
+    return _markup(_grid(buttons) + [[_button("⬅️ Orqaga", DraftCb(action="back"))]])
+
+
+def product_list(products: list[dict], offset: int, page: int, has_more: bool) -> InlineKeyboardMarkup:
+    rows = [
+        [_button(f"{p['name'][:40]} · {p['stock']} dona", ProductCb(action="open", id=p["id"]))]
+        for p in products
+    ]
+    nav = []
+    if offset:
+        nav.append(_button("⬅️", ListCb(offset=max(0, offset - page))))
+    if has_more:
+        nav.append(_button("➡️", ListCb(offset=offset + page)))
+    return _markup(rows + ([nav] if nav else []))
+
+
+def product_actions(product: dict) -> InlineKeyboardMarkup:
+    def action(label: str, name: str) -> InlineKeyboardButton:
+        return _button(label, ProductCb(action=name, id=product["id"]))
+
+    rows = [[action("✏️ Tuzatish", "edit"), action("🗑 O'chirish", "hide")]]
+    if product["stock"]:
+        rows.insert(0, [action("💰 Sotildi", "sold")])
+    return _markup(rows)
+
+
+def confirm_hide(product_id: int) -> InlineKeyboardMarkup:
+    return _markup([[
+        _button("Ha, o'chirish", ProductCb(action="hide_ok", id=product_id)),
+        _button("Yo'q", ProductCb(action="open", id=product_id)),
+    ]])
+
+
+def choose_buyer(product_id: int, orders: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[_button(f"#{o['id']} {o['name'][:40]}", OrderCb(action="sold", id=o["id"]))] for o in orders[:50]]
+    rows.append([_button("Boshqa odamga", ProductCb(action="other", id=product_id))])
+    return _markup(rows)
+
+
+def order_actions(order_id: int) -> InlineKeyboardMarkup:
+    return _markup([
+        [_button("💰 Shu xaridorga sotildi", OrderCb(action="sold", id=order_id))],
+        [_button("❌ Rad etish (xaridorga xabar boradi)", OrderCb(action="reject", id=order_id))],
+    ])
+
+
+def settings() -> InlineKeyboardMarkup:
+    return _markup([[_button(label, SettingCb(key=key))] for key, label in SETTINGS.items()])
+
+
+def setting_input(key: str) -> InlineKeyboardMarkup:
+    return _markup([[_button("Bo'shatish", SettingClearCb(key=key))]])

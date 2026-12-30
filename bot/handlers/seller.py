@@ -1,0 +1,404 @@
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import BaseFilter, Command, CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, Message, MessageOriginChannel, ReplyKeyboardRemove
+
+from bot import keyboards as kb
+from bot import texts
+from bot.catalog import FIELDS, LABELS, PROMPTS, REQUIRED, SECTIONS, empty_field, parse_field
+from bot.config import Config
+from bot.db import Database
+from bot.handlers.common import replace_buttons
+
+router = Router(name="seller")
+PAGE = 10
+
+HELP = (
+    "<b>Sotuvchi bo'limi</b>\n"
+    "/qoshish - mahsulot qo'shish\n"
+    "/mahsulotlar - katalog, qoldiq, «Sotildi»\n"
+    "/buyurtmalar - ochiq buyurtmalar\n"
+    "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti\n"
+    "/xaridor - botni xaridor ko'zi bilan ko'rish\n"
+    "/bekor - boshlangan ishni to'xtatish\n\n"
+    "Kanaldagi videoni shu yerga forward qilsangiz ham mahsulot qo'shish boshlanadi."
+)
+
+
+class Draft(StatesGroup):
+    field = State()
+    review = State()
+
+
+class Setting(StatesGroup):
+    value = State()
+
+
+class IsOwner(BaseFilter):
+    async def __call__(self, event: Message | CallbackQuery, config: Config) -> bool:
+        return event.from_user is not None and event.from_user.id == config.owner_id
+
+
+router.message.filter(IsOwner())
+router.callback_query.filter(IsOwner())
+
+
+class RelayTarget(BaseFilter):
+    async def __call__(self, message: Message, db: Database) -> bool | dict:
+        if not message.reply_to_message:
+            return False
+        user_id = db.relay_user(message.reply_to_message.message_id)
+        return {"target_user": user_id} if user_id else False
+
+
+@router.message(RelayTarget())
+async def answer_customer(message: Message, target_user: int, bot: Bot) -> None:
+    try:
+        await bot.send_message(target_user, "💬 Sotuvchidan javob:")
+        await bot.copy_message(target_user, message.chat.id, message.message_id)
+    except TelegramAPIError:
+        await message.reply("Javob yetib bormadi. Xaridor botni to'xtatgan bo'lishi mumkin.")
+        return
+    await message.reply("Javob xaridorga yuborildi.")
+
+
+@router.message(CommandStart())
+async def start(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(HELP)
+
+
+@router.message(Command("bekor"))
+async def cancel(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Bekor qilindi.", reply_markup=ReplyKeyboardRemove())
+
+
+# --- mahsulot qo'shish va tuzatish ---
+
+@router.message(Command("qoshish"))
+async def add(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Qaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
+
+
+def channel_link(message: Message) -> str | None:
+    origin = message.forward_origin
+    if isinstance(origin, MessageOriginChannel) and origin.chat.username:
+        return f"https://t.me/{origin.chat.username}/{origin.message_id}"
+    return None
+
+
+@router.message(StateFilter(None), F.video)
+async def add_from_video(message: Message, state: FSMContext) -> None:
+    link = channel_link(message)
+    await state.update_data(video_url=link)
+    note = "Video havolasi saqlanadi." if link else "Kanal havolasi topilmadi, uni keyin qo'lda yozasiz."
+    await message.answer(f"{note}\nQaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
+
+
+@router.callback_query(StateFilter(None), kb.NewCb.filter(F.section.in_(SECTIONS)))
+async def new_section(call: CallbackQuery, callback_data: kb.NewCb, state: FSMContext) -> None:
+    await call.answer()
+    section = callback_data.section
+    video_url = (await state.get_data()).get("video_url")
+    # Mos bo'y jadvaldan hisoblanadi, uni tasdiqlash kartasida tuzatish mumkin.
+    queue = [f for f in FIELDS[section] if f != "height" and not (f == "video_url" and video_url)]
+    draft = {"section": section, "video_url": video_url}
+    await state.set_data({"draft": draft, "changes": {}, "product": None, "queue": queue})
+    await ask_next(call.message, state)
+
+
+async def ask_next(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    if not data["queue"]:
+        await show_review(message, state)
+        return
+    field, *queue = data["queue"]
+    await state.update_data(queue=queue, field=field)
+    await ask_field(message, state, data["draft"]["section"], field)
+
+
+async def ask_field(message: Message, state: FSMContext, section: str, field: str) -> None:
+    await state.set_state(Draft.field)
+    await message.answer(PROMPTS[field], reply_markup=kb.field_input(section, field, field not in REQUIRED))
+
+
+async def show_review(message: Message, state: FSMContext) -> None:
+    await state.set_state(Draft.review)
+    draft = (await state.get_data())["draft"]
+    await message.answer(texts.review_card(draft) + "\n\nMa'lumot to'g'rimi?", reply_markup=kb.review())
+
+
+async def store_field(message: Message, state: FSMContext, values: dict) -> None:
+    data = await state.get_data()
+    await state.update_data(draft=data["draft"] | values, changes=data["changes"] | values)
+    await ask_next(message, state)
+
+
+@router.message(Draft.field, ~F.text.startswith("/"))
+async def field_text(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    try:
+        values = parse_field(data["draft"]["section"], data["field"], message.text or "")
+    except ValueError as error:
+        await message.answer(str(error))
+        return
+    await store_field(message, state, values)
+
+
+@router.callback_query(Draft.field, kb.ValueCb.filter())
+async def field_button(call: CallbackQuery, callback_data: kb.ValueCb, state: FSMContext) -> None:
+    data = await state.get_data()
+    try:
+        if callback_data.field != data["field"]:
+            raise ValueError("Bu savolga javob berilgan.")
+        values = parse_field(data["draft"]["section"], callback_data.field, callback_data.value)
+    except ValueError as error:
+        await call.answer(str(error))
+        return
+    await call.answer()
+    await store_field(call.message, state, values)
+
+
+@router.callback_query(Draft.field, kb.SkipCb.filter())
+async def field_skip(call: CallbackQuery, callback_data: kb.SkipCb, state: FSMContext) -> None:
+    field = (await state.get_data())["field"]
+    if callback_data.field != field or field in REQUIRED:
+        await call.answer("Bu savolga javob berilgan.")
+        return
+    await call.answer()
+    await store_field(call.message, state, empty_field(field))
+
+
+@router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "edit"))
+async def review_edit(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    section = (await state.get_data())["draft"]["section"]
+    await call.message.answer("Qaysi maydonni tuzatamiz?", reply_markup=kb.edit_fields(section))
+
+
+@router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "back"))
+async def review_back(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    await show_review(call.message, state)
+
+
+@router.callback_query(Draft.review, kb.EditCb.filter(F.field.in_(LABELS)))
+async def edit_field(call: CallbackQuery, callback_data: kb.EditCb, state: FSMContext) -> None:
+    section = (await state.get_data())["draft"]["section"]
+    if callback_data.field not in FIELDS[section]:
+        await call.answer("Bu maydon ushbu bo'limda yo'q.")
+        return
+    await call.answer()
+    await state.update_data(field=callback_data.field, queue=[])
+    await ask_field(call.message, state, section, callback_data.field)
+
+
+@router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "save"))
+async def review_save(call: CallbackQuery, state: FSMContext, db: Database) -> None:
+    data = await state.get_data()
+    await state.clear()
+    await call.answer("Saqlandi")
+    await replace_buttons(call)
+    product_id = data["product"]
+    if product_id is None:
+        product_id = db.add_product(data["draft"])
+        title = "✅ Katalogga qo'shildi. Xaridorga shunday ko'rinadi:"
+    else:
+        # Faqat o'zgargan maydonlar yoziladi: tuzatish paytida sotilgan bo'lsa, qoldiq buzilmaydi.
+        db.update_product(product_id, data["changes"])
+        title = "✅ Yangilandi. Xaridorga shunday ko'rinadi:"
+    product = db.get_product(product_id)
+    if not product:
+        await call.message.answer("Bu mahsulot o'chirilgan.")
+        return
+    await call.message.answer(f"{title}\n\n{texts.product_card(product)}")
+
+
+@router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "cancel"))
+async def review_cancel(call: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await call.answer("Bekor qilindi")
+    await replace_buttons(call)
+
+
+@router.message(Draft.review, ~F.text.startswith("/"))
+async def review_needs_button(message: Message) -> None:
+    await message.answer("Yuqoridagi tugmalardan foydalaning yoki /bekor ni bosing.")
+
+
+# --- katalog ---
+
+def product_page(db: Database, offset: int):
+    products = db.list_products(PAGE + 1, offset)
+    markup = kb.product_list(products[:PAGE], offset, PAGE, len(products) > PAGE)
+    return products, markup
+
+
+@router.message(Command("mahsulotlar"))
+async def products(message: Message, state: FSMContext, db: Database) -> None:
+    await state.clear()
+    found, markup = product_page(db, 0)
+    if not found:
+        await message.answer("Katalog bo'sh. Mahsulot qo'shish: /qoshish")
+        return
+    await message.answer("Mahsulotni tanlang:", reply_markup=markup)
+
+
+@router.callback_query(kb.ListCb.filter())
+async def products_page(call: CallbackQuery, callback_data: kb.ListCb, db: Database) -> None:
+    await call.answer()
+    _, markup = product_page(db, callback_data.offset)
+    await replace_buttons(call, markup)
+
+
+@router.callback_query(kb.ProductCb.filter())
+async def product_action(call: CallbackQuery, callback_data: kb.ProductCb, state: FSMContext, db: Database) -> None:
+    product = db.get_product(callback_data.id)
+    if not product:
+        await call.answer("Bu mahsulot o'chirilgan.", show_alert=True)
+        return
+    action = callback_data.action
+    message = call.message
+    orders = db.open_orders(product["id"])
+
+    if action == "sold" and product["stock"] and orders:
+        await call.answer()
+        await message.answer("Bu mahsulotga ochiq buyurtma bor. Kimga sotildi?",
+                             reply_markup=kb.choose_buyer(product["id"], orders))
+    elif action in ("sold", "other"):
+        if not db.sell_product(product["id"]):
+            await call.answer("Qoldiq 0. Avval qoldiqni yangilang.", show_alert=True)
+            return
+        await call.answer("Sotildi")
+        await replace_buttons(call)
+        await message.answer(sold_text(db, product["id"]))
+    elif action == "edit":
+        await call.answer()
+        await state.set_data({"draft": product, "changes": {}, "product": product["id"], "queue": []})
+        await show_review(message, state)
+    elif action == "hide":
+        await call.answer()
+        warning = f"\nUnga {len(orders)} ta ochiq buyurtma bor." if orders else ""
+        await message.answer(f"«{texts.quote(product['name'])}» katalogdan o'chirilsinmi?{warning}",
+                             reply_markup=kb.confirm_hide(product["id"]))
+    elif action == "hide_ok":
+        db.hide_product(product["id"])
+        await call.answer("O'chirildi")
+        await message.answer(f"«{texts.quote(product['name'])}» katalogdan o'chirildi.")
+    else:
+        await call.answer()
+        await message.answer(texts.review_card(product), reply_markup=kb.product_actions(product))
+
+
+def sold_text(db: Database, product_id: int) -> str:
+    product = db.get_product(product_id)
+    if not product:
+        return "✅ Sotildi."
+    text = f"✅ Sotildi: {texts.quote(product['name'])}. Qoldiq: {product['stock']} dona."
+    if product["stock"] == 0:
+        text += "\nBot endi oldindan buyurtma oladi."
+    waiting = db.open_orders(product_id)
+    if waiting:
+        listed = "\n".join(texts.order_line(o) for o in waiting[:10])
+        text += f"\n\nYana {len(waiting)} ta ochiq buyurtma qoldi (/buyurtmalar):\n{listed}"
+    return text
+
+
+# --- buyurtmalar ---
+
+@router.message(Command("buyurtmalar"))
+async def orders_list(message: Message, state: FSMContext, db: Database) -> None:
+    await state.clear()
+    orders = db.open_orders()
+    if not orders:
+        await message.answer("Ochiq buyurtma yo'q.")
+        return
+    for order in orders[:PAGE]:
+        sent = await message.answer(texts.order_card(order), reply_markup=kb.order_actions(order["id"]))
+        db.add_relay(sent.message_id, order["user_id"])
+    if len(orders) > PAGE:
+        await message.answer(f"Yana {len(orders) - PAGE} ta bor. Bularni yopsangiz, qolganlari ko'rinadi.")
+
+
+@router.callback_query(kb.OrderCb.filter(F.action == "sold"))
+async def order_sold(call: CallbackQuery, callback_data: kb.OrderCb, db: Database) -> None:
+    result = db.sell_order(callback_data.id)
+    if result == "no_stock":
+        await call.answer("Qoldiq 0. Avval /mahsulotlar orqali qoldiqni yangilang.", show_alert=True)
+        return
+    if result == "closed":
+        await call.answer("Bu buyurtma allaqachon yopilgan.", show_alert=True)
+        return
+    await call.answer("Sotildi")
+    await replace_buttons(call)
+    order = db.get_order(callback_data.id)
+    await call.message.answer(f"Buyurtma {texts.order_line(order)}\n{sold_text(db, order['product_id'])}")
+
+
+@router.callback_query(kb.OrderCb.filter(F.action == "reject"))
+async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
+    if not db.reject_order(callback_data.id):
+        await call.answer("Bu buyurtma allaqachon yopilgan.", show_alert=True)
+        return
+    await call.answer("Rad etildi")
+    await replace_buttons(call)
+    order = db.get_order(callback_data.id)
+    result = f"Buyurtma #{order['id']} rad etildi, xaridorga xabar berildi."
+    try:
+        await bot.send_message(
+            order["user_id"],
+            f"Afsus, «{texts.quote(order['product_name'])}» bo'yicha #{order['id']} buyurtmangizni"
+            " sotuvchi qabul qila olmadi. Boshqasini tanlash uchun: /start",
+        )
+    except TelegramAPIError:
+        result = f"Buyurtma #{order['id']} rad etildi, lekin xaridorga xabar yetib bormadi."
+    await call.message.answer(result)
+
+
+# --- sozlamalar ---
+
+@router.message(Command("sozlamalar"))
+async def settings(message: Message, state: FSMContext, db: Database) -> None:
+    await state.clear()
+    await message.answer(
+        texts.terms_text(db.get_settings()) + "\n\nQaysi birini o'zgartiramiz?", reply_markup=kb.settings()
+    )
+
+
+@router.callback_query(kb.SettingCb.filter(F.key.in_(texts.SETTINGS)))
+async def setting_choose(call: CallbackQuery, callback_data: kb.SettingCb, state: FSMContext) -> None:
+    await call.answer()
+    await state.set_state(Setting.value)
+    await state.set_data({"key": callback_data.key})
+    await call.message.answer(
+        f"{texts.SETTINGS[callback_data.key]}: xaridorga ko'rinadigan matnni yozing.",
+        reply_markup=kb.setting_input(callback_data.key),
+    )
+
+
+@router.callback_query(kb.SettingClearCb.filter(F.key.in_(texts.SETTINGS)))
+async def setting_clear(call: CallbackQuery, callback_data: kb.SettingClearCb, state: FSMContext, db: Database) -> None:
+    await state.clear()
+    db.set_setting(callback_data.key, None)
+    await call.answer("Bo'shatildi")
+    await call.message.answer(texts.terms_text(db.get_settings()), reply_markup=kb.settings())
+
+
+@router.message(Setting.value, ~F.text.startswith("/"))
+async def setting_save(message: Message, state: FSMContext, db: Database) -> None:
+    value = (message.text or "").strip()
+    if not 1 <= len(value) <= 500:
+        await message.answer("Matn 1 dan 500 belgigacha bo'lsin.")
+        return
+    db.set_setting((await state.get_data())["key"], value)
+    await state.clear()
+    await message.answer("✅ Saqlandi.\n\n" + texts.terms_text(db.get_settings()), reply_markup=kb.settings())
+
+
+@router.message(StateFilter(None, Draft, Setting), ~Command("xaridor"))
+async def hint(message: Message) -> None:
+    await message.answer(HELP)

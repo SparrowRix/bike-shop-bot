@@ -1,0 +1,50 @@
+import logging
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.client.default import DefaultBotProperties
+from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramAPIError
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand, BotCommandScopeChat, LinkPreviewOptions
+
+from bot.config import Config
+from bot.db import Database
+from bot.handlers import customer, seller
+
+log = logging.getLogger(__name__)
+
+CUSTOMER_COMMANDS = [
+    BotCommand(command="start", description="Bosh sahifa"),
+    BotCommand(command="bekor", description="Bekor qilish"),
+]
+SELLER_COMMANDS = [
+    BotCommand(command="qoshish", description="Mahsulot qo'shish"),
+    BotCommand(command="mahsulotlar", description="Katalog"),
+    BotCommand(command="buyurtmalar", description="Ochiq buyurtmalar"),
+    BotCommand(command="sozlamalar", description="Yetkazish, kafolat, to'lov, ish vaqti"),
+    BotCommand(command="xaridor", description="Xaridor ko'rinishi"),
+    BotCommand(command="bekor", description="Bekor qilish"),
+]
+
+
+def create_bot(config: Config, session=None) -> Bot:
+    defaults = DefaultBotProperties(
+        parse_mode=ParseMode.HTML, link_preview=LinkPreviewOptions(is_disabled=True)
+    )
+    return Bot(config.bot_token, session=session, default=defaults)
+
+
+def create_dispatcher(config: Config, db: Database) -> Dispatcher:
+    dp = Dispatcher(storage=MemoryStorage(), config=config, db=db)
+    dp.message.filter(F.chat.type == "private")
+    # Sotuvchi oldin: uning buyruqlari xaridor oqimiga tushib ketmasin.
+    dp.include_routers(seller.router, customer.router)
+    return dp
+
+
+async def set_commands(bot: Bot, config: Config) -> None:
+    await bot.set_my_commands(CUSTOMER_COMMANDS)
+    try:
+        await bot.set_my_commands(SELLER_COMMANDS, scope=BotCommandScopeChat(chat_id=config.owner_id))
+    except TelegramAPIError:
+        log.warning("Sotuvchi hali botga /start yozmagan. Yozgach, botni qayta ishga tushiring.")
