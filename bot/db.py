@@ -157,26 +157,44 @@ class Database:
         return self._one("SELECT * FROM orders WHERE id = ?", (order_id,))
 
     def open_orders(self, product_id: int | None = None) -> list[dict]:
+        """Yangi va tasdiqlangan (hali olib ketilmagan) buyurtmalar."""
+        sql = "SELECT * FROM orders WHERE status IN ('new', 'confirmed')"
         if product_id is None:
-            return self._all("SELECT * FROM orders WHERE status = 'new' ORDER BY id")
-        return self._all(
-            "SELECT * FROM orders WHERE status = 'new' AND product_id = ? ORDER BY id", (product_id,)
-        )
+            return self._all(sql + " ORDER BY id")
+        return self._all(sql + " AND product_id = ? ORDER BY id", (product_id,))
 
-    def sell_order(self, order_id: int) -> str:
-        """'ok', 'closed' (buyurtma yopilgan) yoki 'no_stock' qaytaradi."""
+    def _close_order(self, order_id: int, status: str, allowed: tuple[str, ...]) -> str:
         with self.conn:
             order = self.get_order(order_id)
-            if not order or order["status"] != "new":
+            if not order or order["status"] not in allowed:
                 return "closed"
-            cursor = self.conn.execute(
-                "UPDATE products SET stock = stock - 1 WHERE id = ? AND stock > 0",
-                (order["product_id"],),
-            )
-            if cursor.rowcount == 0:
-                return "no_stock"
-            self.conn.execute("UPDATE orders SET status = 'sold' WHERE id = ?", (order_id,))
+            if order["status"] == "new":  # tasdiqlangan buyurtmaga mahsulot allaqachon ajratilgan
+                cursor = self.conn.execute(
+                    "UPDATE products SET stock = stock - 1 WHERE id = ? AND stock > 0",
+                    (order["product_id"],),
+                )
+                if cursor.rowcount == 0:
+                    return "no_stock"
+            self.conn.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
         return "ok"
+
+    def confirm_order(self, order_id: int) -> str:
+        """Mahsulotni xaridorga ajratadi. 'ok', 'closed' yoki 'no_stock' qaytaradi."""
+        return self._close_order(order_id, "confirmed", ("new",))
+
+    def sell_order(self, order_id: int) -> str:
+        """Xaridor mahsulotni oldi. 'ok', 'closed' yoki 'no_stock' qaytaradi."""
+        return self._close_order(order_id, "sold", ("new", "confirmed"))
+
+    def cancel_deal(self, order_id: int) -> str | None:
+        """Kelishuvni bekor qilib, qoldiqni qaytaradi. Oldingi holatni yoki None qaytaradi."""
+        with self.conn:
+            order = self.get_order(order_id)
+            if not order or order["status"] not in ("confirmed", "sold"):
+                return None
+            self.conn.execute("UPDATE orders SET status = 'cancelled' WHERE id = ?", (order_id,))
+            self.conn.execute("UPDATE products SET stock = stock + 1 WHERE id = ?", (order["product_id"],))
+        return order["status"]
 
     def reject_order(self, order_id: int) -> bool:
         with self.conn:

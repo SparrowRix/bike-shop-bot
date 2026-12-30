@@ -21,7 +21,7 @@ SELLER_COMMANDS = [
     BotCommand(command="qoshish", description="Mahsulot qo'shish"),
     BotCommand(command="mahsulotlar", description="Katalog"),
     BotCommand(command="buyurtmalar", description="Ochiq buyurtmalar"),
-    BotCommand(command="sozlamalar", description="Yetkazish, kafolat, to'lov, ish vaqti"),
+    BotCommand(command="sozlamalar", description="Yetkazish, kafolat, ish vaqti, manzil, lokatsiya"),
     BotCommand(command="xaridor", description="Xaridor ko'rinishi"),
     BotCommand(command="bekor", description="Bekor qilish"),
 ]

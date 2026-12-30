@@ -82,7 +82,7 @@ async def test_seller_chooses_between_two_customers(client, add):
     assert client.db.get_product(product)["stock"] == 0
     assert "Yana 1 ta ochiq buyurtma" in client.all_text(OWNER)
     await client.press(OWNER, kb.OrderCb(action="sold", id=2))
-    assert "yopilgan" in client.alerts()[0]
+    assert "allaqachon" in client.alerts()[0]
     await client.press(OWNER, kb.OrderCb(action="sold", id=1))
     assert "Qoldiq 0" in client.alerts()[0]
     await client.press(OWNER, kb.OrderCb(action="reject", id=1))
@@ -163,3 +163,97 @@ async def test_round_video_and_video_file_start_adding(client, content):
 async def test_other_files_do_not_start_adding(client):
     await client.send(OWNER, document=FILE | {"mime_type": "application/pdf"})
     assert "Sotuvchi bo'limi" in client.all_text(OWNER)
+
+
+def locations(client, user):
+    return [c for c in client.session.calls if type(c).__name__ == "SendLocation" and c.chat_id == user]
+
+
+async def test_set_location(client):
+    await client.press(OWNER, kb.SettingCb(key="location"))
+    await client.send(OWNER, "Chilonzor")
+    assert "lokatsiyasini yuboring" in client.all_text(OWNER)
+    await client.send(OWNER, location={"latitude": 41.3, "longitude": 69.2})
+    assert client.db.get_settings() == {"location": "41.3,69.2"}
+    assert "belgilangan" in client.all_text(OWNER)
+    await client.press(ALI, kb.MenuCb(action="terms"))
+    assert "41.3" not in client.all_text(ALI)
+    await client.press(OWNER, kb.SettingClearCb(key="location"))
+    assert client.db.get_settings() == {}
+
+
+async def test_confirm_sends_location_and_pickup_message(client, add):
+    client.db.set_setting("location", "41.3,69.2")
+    client.db.set_setting("address", "Chilonzor <5>")
+    client.db.set_setting("hours", "9-18")
+    product = add(stock=1)
+    await order(client, product)
+    assert kb.OrderCb(action="confirm", id=1).pack() in client.buttons()
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    text = client.all_text(ALI)
+    assert "olib ketishingiz mumkin" in text and "Chilonzor &lt;5&gt;" in text and "9-18" in text
+    assert (locations(client, ALI)[0].latitude, locations(client, ALI)[0].longitude) == (41.3, 69.2)
+    assert client.db.get_product(product)["stock"] == 0
+    assert kb.OrderCb(action="undo", id=1).pack() in client.buttons()
+
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    assert client.alerts() and not client.texts(ALI)
+    await client.press(OWNER, kb.OrderCb(action="sold", id=1))
+    assert client.db.get_product(product)["stock"] == 0  # ikkinchi marta kamaymaydi
+    assert client.db.open_orders() == []
+
+
+async def test_confirm_without_location_warns_seller(client, add):
+    await order(client, add())
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    assert "Lokatsiya kiritilmagan" in client.all_text(OWNER)
+    assert "Manzilni sotuvchi yuboradi" in client.all_text(ALI) and not locations(client, ALI)
+
+
+async def test_confirm_delivery_does_not_ask_to_pick_up(client, add):
+    client.db.set_setting("location", "41.3,69.2")
+    await client.press(ALI, kb.PickCb(product=add(), height=0))
+    await client.press(ALI, kb.DeliveryCb(kind="delivery"))
+    await client.send(ALI, "Ali")
+    await client.send(ALI, "901234567")
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    assert "bog'lanadi" in client.all_text(ALI) and "olib ket" not in client.all_text(ALI)
+    assert not locations(client, ALI) and "Lokatsiya kiritilmagan" not in client.all_text(OWNER)
+
+
+async def test_confirm_when_stock_is_zero(client, add):
+    await order(client, add(stock=0))
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    assert "Qoldiq 0" in client.alerts()[0] and not client.texts(ALI)
+    assert client.db.get_order(1)["status"] == "new"
+
+
+@pytest.mark.parametrize("sold", [False, True])
+async def test_cancelled_deal_returns_stock_once(client, add, sold):
+    product = add(stock=1)
+    await order(client, product)
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    if sold:
+        await client.press(OWNER, kb.OrderCb(action="sold", id=1))
+        assert kb.OrderCb(action="undo", id=1).pack() in client.buttons()
+    await client.press(OWNER, kb.OrderCb(action="undo", id=1))
+    assert "Qoldiq: 1" in client.all_text(OWNER)
+    assert bool(client.texts(ALI)) is not sold  # yakunlangan sotuv qaytarilsa, xaridor bezovta qilinmaydi
+    await client.press(OWNER, kb.OrderCb(action="undo", id=1))
+    assert client.alerts() and client.db.get_product(product)["stock"] == 1
+    await order(client, product)  # xaridor qayta buyurtma bera oladi
+    assert client.db.get_order(2)["status"] == "new"
+
+
+async def test_new_order_cannot_be_undone(client, add):
+    product = add(stock=1)
+    await order(client, product)
+    await client.press(OWNER, kb.OrderCb(action="undo", id=1))
+    assert client.db.get_product(product)["stock"] == 1 and client.db.get_order(1)["status"] == "new"
+
+
+async def test_confirm_reports_unreachable_customer(client, add):
+    await order(client, add())
+    client.session.fail_for[ALI] = TelegramForbiddenError(method=GetMe(), message="blocked")
+    await client.press(OWNER, kb.OrderCb(action="confirm", id=1))
+    assert "yetib bormadi" in client.all_text(OWNER) and "Xaridorga xabar yuborildi" not in client.all_text(OWNER)

@@ -20,7 +20,7 @@ HELP = (
     "/qoshish - mahsulot qo'shish\n"
     "/mahsulotlar - katalog, qoldiq, «Sotildi»\n"
     "/buyurtmalar - ochiq buyurtmalar\n"
-    "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti\n"
+    "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti, manzil, lokatsiya\n"
     "/xaridor - botni xaridor ko'zi bilan ko'rish\n"
     "/bekor - boshlangan ishni to'xtatish\n\n"
     "Kanaldagi videoni shu yerga forward qilsangiz ham mahsulot qo'shish boshlanadi."
@@ -34,6 +34,10 @@ class Draft(StatesGroup):
 
 class Setting(StatesGroup):
     value = State()
+    location = State()
+
+
+SETTING_KEYS = {*texts.SETTINGS, texts.LOCATION}
 
 
 class IsOwner(BaseFilter):
@@ -318,31 +322,89 @@ async def orders_list(message: Message, state: FSMContext, db: Database) -> None
         await message.answer("Ochiq buyurtma yo'q.")
         return
     for order in orders[:PAGE]:
-        sent = await message.answer(texts.order_card(order), reply_markup=kb.order_actions(order["id"]))
+        sent = await message.answer(texts.order_card(order), reply_markup=kb.order_actions(order))
         db.add_relay(sent.message_id, order["user_id"])
     if len(orders) > PAGE:
         await message.answer(f"Yana {len(orders) - PAGE} ta bor. Bularni yopsangiz, qolganlari ko'rinadi.")
 
 
+ORDER_ERRORS = {
+    "no_stock": "Qoldiq 0. Avval /mahsulotlar orqali qoldiqni yangilang.",
+    "closed": "Bu buyurtma holati allaqachon o'zgargan. /buyurtmalar ni bosing.",
+}
+
+
+@router.callback_query(kb.OrderCb.filter(F.action == "confirm"))
+async def order_confirm(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
+    result = db.confirm_order(callback_data.id)
+    if result != "ok":
+        await call.answer(ORDER_ERRORS[result], show_alert=True)
+        return
+    await call.answer("Tasdiqlandi")
+    order = db.get_order(callback_data.id)
+    await replace_buttons(call, kb.order_actions(order))
+    settings_ = db.get_settings()
+    location = texts.parse_location(settings_)
+    pickup = order["delivery"] == "pickup"
+    text = f"✅ Buyurtma {texts.order_line(order)}\nMahsulot xaridorga ajratildi, qoldiq bittaga kamaydi."
+    try:
+        await bot.send_message(order["user_id"], texts.confirmed_text(order, settings_))
+        if pickup and location:
+            await bot.send_location(order["user_id"], latitude=location[0], longitude=location[1])
+        text += "\nXaridorga xabar yuborildi."
+    except TelegramAPIError:
+        text += "\n⚠️ Xaridorga xabar yetib bormadi, unga telefon qiling."
+    if pickup and not location:
+        text += ("\n⚠️ Lokatsiya kiritilmagan, xaridorga yuborilmadi. Uni /sozlamalar da belgilang,"
+                 " bu xaridorga esa buyurtma xabariga reply qilib yuboring.")
+    await call.message.answer(text)
+
+
 @router.callback_query(kb.OrderCb.filter(F.action == "sold"))
 async def order_sold(call: CallbackQuery, callback_data: kb.OrderCb, db: Database) -> None:
     result = db.sell_order(callback_data.id)
-    if result == "no_stock":
-        await call.answer("Qoldiq 0. Avval /mahsulotlar orqali qoldiqni yangilang.", show_alert=True)
-        return
-    if result == "closed":
-        await call.answer("Bu buyurtma allaqachon yopilgan.", show_alert=True)
+    if result != "ok":
+        await call.answer(ORDER_ERRORS[result], show_alert=True)
         return
     await call.answer("Sotildi")
     await replace_buttons(call)
     order = db.get_order(callback_data.id)
-    await call.message.answer(f"Buyurtma {texts.order_line(order)}\n{sold_text(db, order['product_id'])}")
+    await call.message.answer(
+        f"Buyurtma {texts.order_line(order)}\n{sold_text(db, order['product_id'])}",
+        reply_markup=kb.order_actions(order),
+    )
+
+
+@router.callback_query(kb.OrderCb.filter(F.action == "undo"))
+async def order_undo(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
+    previous = db.cancel_deal(callback_data.id)
+    if not previous:
+        await call.answer(ORDER_ERRORS["closed"], show_alert=True)
+        return
+    await call.answer("Bekor qilindi")
+    await replace_buttons(call)
+    order = db.get_order(callback_data.id)
+    product = db.get_product(order["product_id"])
+    text = f"↩️ Buyurtma #{order['id']} bekor qilindi, mahsulot qoldiqqa qaytarildi."
+    if product:
+        text += f"\n{texts.quote(product['name'])}. Qoldiq: {product['stock']} dona."
+    if previous == "confirmed":  # xaridorga "olib ketishingiz mumkin" deyilgan edi
+        try:
+            await bot.send_message(
+                order["user_id"],
+                f"«{texts.quote(order['product_name'])}» bo'yicha #{order['id']} buyurtmangiz bekor qilindi."
+                " Savolingiz bo'lsa, shu yerga yozing.",
+            )
+            text += "\nXaridorga xabar berildi."
+        except TelegramAPIError:
+            text += "\n⚠️ Xaridorga xabar yetib bormadi."
+    await call.message.answer(text)
 
 
 @router.callback_query(kb.OrderCb.filter(F.action == "reject"))
 async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
     if not db.reject_order(callback_data.id):
-        await call.answer("Bu buyurtma allaqachon yopilgan.", show_alert=True)
+        await call.answer(ORDER_ERRORS["closed"], show_alert=True)
         return
     await call.answer("Rad etildi")
     await replace_buttons(call)
@@ -365,8 +427,37 @@ async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Datab
 async def settings(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
     await message.answer(
-        texts.terms_text(db.get_settings()) + "\n\nQaysi birini o'zgartiramiz?", reply_markup=kb.settings()
+        settings_text(db) + "\n\nQaysi birini o'zgartiramiz?", reply_markup=kb.settings()
     )
+
+
+def settings_text(db: Database) -> str:
+    values = db.get_settings()
+    location = "belgilangan" if texts.LOCATION in values else "belgilanmagan"
+    return f"{texts.terms_text(values)}\n<b>📍 Lokatsiya:</b> {location}"
+
+
+@router.callback_query(kb.SettingCb.filter(F.key == texts.LOCATION))
+async def location_choose(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    await state.set_state(Setting.location)
+    await call.message.answer(
+        "Do'kon lokatsiyasini yuboring: 📎 → Location (Lokatsiya) → do'kon joyini tanlang."
+        " Telegram telefon ilovasida qulayroq.",
+        reply_markup=kb.setting_input(texts.LOCATION),
+    )
+
+
+@router.message(Setting.location, F.location)
+async def location_save(message: Message, state: FSMContext, db: Database) -> None:
+    db.set_setting(texts.LOCATION, f"{message.location.latitude},{message.location.longitude}")
+    await state.clear()
+    await message.answer("✅ Saqlandi.\n\n" + settings_text(db), reply_markup=kb.settings())
+
+
+@router.message(Setting.location, ~F.text.startswith("/"))
+async def location_needed(message: Message) -> None:
+    await message.answer("Matn emas, Telegram lokatsiyasini yuboring. To'xtatish uchun: /bekor")
 
 
 @router.callback_query(kb.SettingCb.filter(F.key.in_(texts.SETTINGS)))
@@ -380,12 +471,12 @@ async def setting_choose(call: CallbackQuery, callback_data: kb.SettingCb, state
     )
 
 
-@router.callback_query(kb.SettingClearCb.filter(F.key.in_(texts.SETTINGS)))
+@router.callback_query(kb.SettingClearCb.filter(F.key.in_(SETTING_KEYS)))
 async def setting_clear(call: CallbackQuery, callback_data: kb.SettingClearCb, state: FSMContext, db: Database) -> None:
     await state.clear()
     db.set_setting(callback_data.key, None)
     await call.answer("Bo'shatildi")
-    await call.message.answer(texts.terms_text(db.get_settings()), reply_markup=kb.settings())
+    await call.message.answer(settings_text(db), reply_markup=kb.settings())
 
 
 @router.message(Setting.value, ~F.text.startswith("/"))
@@ -396,7 +487,7 @@ async def setting_save(message: Message, state: FSMContext, db: Database) -> Non
         return
     db.set_setting((await state.get_data())["key"], value)
     await state.clear()
-    await message.answer("✅ Saqlandi.\n\n" + texts.terms_text(db.get_settings()), reply_markup=kb.settings())
+    await message.answer("✅ Saqlandi.\n\n" + settings_text(db), reply_markup=kb.settings())
 
 
 @router.message(StateFilter(None, Draft, Setting), ~Command("xaridor"))

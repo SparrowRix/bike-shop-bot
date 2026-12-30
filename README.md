@@ -22,8 +22,8 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 |---|---|
 | `/qoshish` yoki videoni forward qilish | Mahsulot qo'shish |
 | `/mahsulotlar` | Katalog, tuzatish, «Sotildi» |
-| `/buyurtmalar` | Ochiq buyurtmalar |
-| `/sozlamalar` | Yetkazish, kafolat, bo'lib to'lash, ish vaqti |
+| `/buyurtmalar` | Ochiq buyurtmalar: tasdiqlash, rad etish, olib ketildi, kelishuvni bekor qilish |
+| `/sozlamalar` | Yetkazish, kafolat, bo'lib to'lash, ish vaqti, manzil, lokatsiya |
 | `/xaridor` | Botni xaridor ko'zi bilan ko'rish |
 | `/bekor` | Boshlangan ishni to'xtatish |
 

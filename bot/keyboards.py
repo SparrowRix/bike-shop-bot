@@ -7,7 +7,7 @@ from aiogram.types import (
 )
 
 from bot.catalog import BRAKES, FIELDS, LABELS, SECTIONS, TYPES
-from bot.texts import DELIVERY, SETTINGS
+from bot.texts import DELIVERY, LOCATION, SETTINGS
 
 ANY = "any"
 
@@ -76,7 +76,7 @@ class ProductCb(CallbackData, prefix="prd"):
 
 
 class OrderCb(CallbackData, prefix="ord"):
-    action: str  # sold | reject
+    action: str  # confirm | reject | sold | undo
     id: int
 
 
@@ -200,15 +200,22 @@ def choose_buyer(product_id: int, orders: list[dict]) -> InlineKeyboardMarkup:
     return _markup(rows)
 
 
-def order_actions(order_id: int) -> InlineKeyboardMarkup:
-    return _markup([
-        [_button("💰 Shu xaridorga sotildi", OrderCb(action="sold", id=order_id))],
-        [_button("❌ Rad etish (xaridorga xabar boradi)", OrderCb(action="reject", id=order_id))],
-    ])
+def order_actions(order: dict) -> InlineKeyboardMarkup | None:
+    """Tugmalar buyurtma holatiga qarab o'zgaradi."""
+    options = {
+        "new": [("✅ Tasdiqlash", "confirm"), ("❌ Rad etish", "reject")],
+        "confirmed": [("💰 Xaridor olib ketdi", "sold"), ("↩️ Kelishuv bekor bo'ldi", "undo")],
+        "sold": [("↩️ Sotuvni bekor qilish", "undo")],
+    }.get(order["status"])
+    if not options:
+        return None
+    return _markup([[_button(label, OrderCb(action=action, id=order["id"]))] for label, action in options])
 
 
 def settings() -> InlineKeyboardMarkup:
-    return _markup([[_button(label, SettingCb(key=key))] for key, label in SETTINGS.items()])
+    rows = [[_button(label, SettingCb(key=key))] for key, label in SETTINGS.items()]
+    rows.append([_button("📍 Lokatsiya", SettingCb(key=LOCATION))])
+    return _markup(rows)
 
 
 def setting_input(key: str) -> InlineKeyboardMarkup:

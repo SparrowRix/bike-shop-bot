@@ -206,7 +206,7 @@ async def notify_order(bot: Bot, owner_id: int, db: Database, order: dict) -> No
         text += f"\n\n⚠️ Bu mahsulotga yana {len(others)} ta ochiq buyurtma bor:\n{listed}\nKimga sotishni o'zingiz tanlaysiz."
     text += "\n\nXaridorga yozish uchun shu xabarga reply qiling."
     try:
-        sent = await bot.send_message(owner_id, text, reply_markup=kb.order_actions(order["id"]))
+        sent = await bot.send_message(owner_id, text, reply_markup=kb.order_actions(order))
         db.add_relay(sent.message_id, order["user_id"])
     except TelegramAPIError:
         # Buyurtma bazada saqlangan, sotuvchi uni /buyurtmalar orqali ko'radi.

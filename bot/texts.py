@@ -16,13 +16,16 @@ SETTINGS = {
     "warranty": "🛡 Kafolat",
     "installment": "💳 Bo'lib to'lash",
     "hours": "🕒 Ish vaqti",
+    "address": "🏠 Manzil",
 }
+LOCATION = "location"  # sozlamalarda "kenglik,uzunlik" ko'rinishida saqlanadi
 
 _KEYWORDS = {
     "delivery": r"yetkaz|dostavka|доставк",
     "warranty": r"kafolat|garanti|гаранти",
     "installment": r"bo'?lib to'?la|nasiya|rassroch|muddatli|рассроч",
     "hours": r"ish vaqt|soat nech|nechagacha|nechida och",
+    "address": r"manzil|qayerda joylash|do'?kon(?:ingiz)? qayer|lokatsi|адрес",
 }
 
 
@@ -89,6 +92,8 @@ def review_card(product: dict) -> str:
 
 def order_card(order: dict) -> str:
     title = "⏳ Oldindan buyurtma" if order["preorder"] else "🛒 Buyurtma"
+    if order["status"] == "confirmed":
+        title = "✅ Tasdiqlangan buyurtma"
     lines = [
         f"<b>{title} #{order['id']}</b>",
         f"Mahsulot: {quote(order['product_name'])}",
@@ -105,7 +110,32 @@ def order_card(order: dict) -> str:
 
 
 def order_line(order: dict) -> str:
-    return f"#{order['id']} {quote(order['name'])}, {quote(order['phone'])}"
+    mark = " (tasdiqlangan)" if order["status"] == "confirmed" else ""
+    return f"#{order['id']} {quote(order['name'])}, {quote(order['phone'])}{mark}"
+
+
+def parse_location(settings: dict[str, str]) -> tuple[float, float] | None:
+    if LOCATION not in settings:
+        return None
+    latitude, longitude = settings[LOCATION].split(",")
+    return float(latitude), float(longitude)
+
+
+def confirmed_text(order: dict, settings: dict[str, str]) -> str:
+    """Sotuvchi tasdiqlagach xaridorga boradigan xabar."""
+    lines = [f"✅ Buyurtmangiz #{order['id']} tasdiqlandi: <b>{quote(order['product_name'])}</b>"]
+    lines.append(f"Narxi: {price_text(order['price'])}")
+    if order["delivery"] == "delivery":
+        lines.append("\nYetkazib berish vaqti va manzilini kelishish uchun sotuvchi siz bilan bog'lanadi.")
+        return "\n".join(lines)
+    lines.append("\nBuyurtmani do'kondan olib ketishingiz mumkin.")
+    if "address" in settings:
+        lines.append(f"Manzil: {quote(settings['address'])}")
+    elif LOCATION not in settings:
+        lines.append("Manzilni sotuvchi yuboradi.")
+    if "hours" in settings:
+        lines.append(f"Ish vaqti: {quote(settings['hours'])}")
+    return "\n".join(lines)
 
 
 def terms_text(settings: dict[str, str]) -> str:
