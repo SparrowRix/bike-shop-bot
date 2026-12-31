@@ -311,6 +311,19 @@ async def publish_again(call: CallbackQuery, callback_data: kb.PublishCb, db: Da
     await publish_video(bot, db, callback_data.video, call.message.answer)
 
 
+@router.callback_query(kb.PublishNowCb.filter())
+@flags.right("products")
+async def publish_now(call: CallbackQuery, callback_data: kb.PublishNowCb, db: Database, bot: Bot) -> None:
+    """Qolgan kartalar keyin tasdiqlansa, katalogga qo'shiladi, lekin bu postga kirmaydi."""
+    video = db.get_video(callback_data.video)
+    if not video or video["published"]:
+        await call.answer("Video allaqachon chiqqan.", show_alert=True)
+        return
+    await call.answer()
+    await replace_buttons(call)
+    await publish_video(bot, db, callback_data.video, call.message.answer, now=True)
+
+
 def missing_fields(draft: dict) -> list[str]:
     return [field for field in FIELDS[draft["section"]] if field in REQUIRED and draft.get(field) is None]
 

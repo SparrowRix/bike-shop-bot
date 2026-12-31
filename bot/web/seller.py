@@ -93,7 +93,7 @@ def state(db: Database, rights: set[str]) -> dict:
         drafts.append({
             "id": draft["id"], "section": draft["data"]["section"], "name": draft["data"].get("name"),
             "price": draft["data"].get("price"), "price_heard": draft["data"].get("price_heard"),
-            "channel": target[1] if target else None, "values": form_values(draft["data"]),
+            "channel": target[1] if target else None, "cards": db.count_open_cards(draft["video_id"]), "values": form_values(draft["data"]),
         })
     keys = ("id", "created_at", "status", "preorder", "product_id", "product_name", "price", "name", "phone",
             "username", "height")

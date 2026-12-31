@@ -74,6 +74,10 @@ class PublishCb(CallbackData, prefix="pub"):
     video: int
 
 
+class PublishNowCb(CallbackData, prefix="pubnow"):
+    video: int
+
+
 class ManualCb(CallbackData, prefix="man"):
     video: int
 
@@ -206,6 +210,10 @@ def video_draft(draft_id: int) -> InlineKeyboardMarkup:
 
 def publish_again(video_id: int) -> InlineKeyboardMarkup:
     return _markup([[_button("📢 Kanalga chiqarish", PublishCb(video=video_id))]])
+
+
+def publish_now(video_id: int) -> InlineKeyboardMarkup:
+    return _markup([[_button("📢 Tayyorlari bilan hozir chiqarish", PublishNowCb(video=video_id))]])
 
 
 def order_links(bot_username: str, products: list[dict]) -> InlineKeyboardMarkup:

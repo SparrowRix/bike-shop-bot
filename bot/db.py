@@ -473,15 +473,22 @@ class Database:
             (video_id,),
         )
 
-    def claim_publication(self, video_id: int) -> bool:
-        """Video bir marta chiqadi: hamma kartalar yopilgan va kamida bitta mahsulot saqlangan bo'lsa."""
+    def count_open_cards(self, video_id: int) -> int:
+        return self._one("SELECT count(*) AS total FROM drafts WHERE video_id = ? AND status IN ('new', 'open')",
+                         (video_id,))["total"]
+
+    def claim_publication(self, video_id: int, now: bool = False) -> bool:
+        """Video bir marta chiqadi: kamida bitta mahsulot saqlangan va hamma kartalar yopilgan bo'lsa.
+
+        now: sotuvchi qolgan kartalarni kutmaslikni so'radi.
+        """
         if not self.video_products(video_id):
             return False
         with self.conn:
             cursor = self.conn.execute(
-                "UPDATE videos SET published = 1 WHERE id = ? AND published = 0 AND NOT EXISTS"
-                " (SELECT 1 FROM drafts WHERE video_id = videos.id AND status IN ('new', 'open'))",
-                (video_id,),
+                "UPDATE videos SET published = 1 WHERE id = ? AND published = 0 AND (? OR NOT EXISTS"
+                " (SELECT 1 FROM drafts WHERE video_id = videos.id AND status IN ('new', 'open')))",
+                (video_id, now),
             )
         return cursor.rowcount == 1
 

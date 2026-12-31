@@ -42,16 +42,33 @@ def target_channel(db: Database, video_id: int | None) -> tuple[int, str] | None
 
 def publish_notice(db: Database, video_id: int | None) -> str:
     channel = target_channel(db, video_id)
-    return f"\n\n📢 Tasdiqlasangiz, video {texts.quote(channel[1])} kanaliga ham chiqadi." if channel else ""
+    if not channel:
+        return ""
+    cards = db.count_open_cards(video_id)
+    if cards > 1:
+        return (f"\n\n📢 Bu videoda yana {cards - 1} ta karta bor. Hammasini tasdiqlab yoki bekor qilib bo'lgach,"
+                f" video {texts.quote(channel[1])} kanaliga bitta post bo'lib chiqadi.")
+    return f"\n\n📢 Tasdiqlasangiz, video {texts.quote(channel[1])} kanaliga ham chiqadi."
 
 
-async def publish_video(bot: Bot, db: Database, video_id: int | None, answer: Callable[..., Awaitable]) -> None:
+async def publish_video(
+    bot: Bot, db: Database, video_id: int | None, answer: Callable[..., Awaitable], now: bool = False
+) -> None:
     """Videoning hamma kartalari yopilgach, uni bitta post qilib chiqaradi va natijani sotuvchiga yozadi."""
     channel = target_channel(db, video_id)
-    if not channel or not db.claim_publication(video_id):
+    if not channel:
         return
     chat_id, name = channel
     products = db.video_products(video_id)
+    if not db.claim_publication(video_id, now):
+        waiting = db.count_open_cards(video_id)
+        if products and waiting:
+            await answer(
+                f"⏳ Video hali {texts.quote(name)} kanaliga chiqmadi: {len(products)} ta mahsuloti tayyor,"
+                f" yana {waiting} ta karta tasdiq kutyapti. Hammasi yopilgach, o'zim chiqaraman.",
+                reply_markup=kb.publish_now(video_id),
+            )
+        return
     try:
         post = await send_post(bot, chat_id, db.get_video(video_id), products)
     except TelegramAPIError as error:

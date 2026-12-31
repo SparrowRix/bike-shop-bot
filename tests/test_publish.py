@@ -2,6 +2,7 @@ import pytest
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import DeleteMessage, GetMe, SendDocument, SendMessage, SendVideo, SendVideoNote
 
+from bot.publish import publish_notice
 from bot import keyboards as kb
 from bot.db import Database
 from bot.gemini import clean_product
@@ -246,3 +247,39 @@ def test_old_database_is_upgraded(tmp_path):
         assert new.get_video(1)["kind"] == "video" and new.get_video(1)["published"] == 0
         assert not new.claim_publication(1)  # eski videolar o'z-o'zidan chiqib ketmaydi
         new.close()
+
+
+# --- bir videoda bir nechta mahsulot ---
+
+@pytest.fixture
+def cards(db):
+    video = db.add_video(file_id="f", unique_id="many", mime_type="video/mp4", video_url=None, caption=None, queued=True)
+    db.finish_video(video, [{"section": "bike", "name": name, "price": 1, "stock": 1} for name in ("Cello", "Trek", "Java")])
+    return video, [draft["id"] for draft in db.unsent_drafts()]
+
+
+async def test_seller_is_told_what_the_post_waits_for(client, db, channel, cards):
+    video, (first, second, third) = cards
+    assert "yana 2 ta karta" in publish_notice(db, video)
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=first))
+    assert "yana 2 ta karta tasdiq kutyapti" in client.all_text(OWNER) and not sent(client, SendVideo)
+    assert kb.PublishNowCb(video=video).pack() in client.buttons()
+    await client.press(OWNER, kb.VideoDraftCb(action="cancel", id=second))
+    assert "yana 1 ta karta" in client.all_text(OWNER)
+    assert "Tasdiqlasangiz" in publish_notice(db, video)
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=third))
+    assert len(sent(client, SendVideo)) == 1 and "tasdiq kutyapti" not in client.all_text(OWNER)
+
+
+async def test_ready_products_can_be_posted_now(client, db, channel, cards):
+    video, (first, second, _) = cards
+    await client.press(OWNER, kb.PublishNowCb(video=video))
+    assert not sent(client, SendVideo) and not db.get_video(video)["published"]  # hali tayyor mahsulot yo'q
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=first))
+    await client.press(OWNER, kb.PublishNowCb(video=video))
+    post = sent(client, SendVideo)
+    assert len(post) == 1 and "Cello" in post[0].caption and "Trek" not in post[0].caption
+    await client.press(OWNER, kb.PublishNowCb(video=video))
+    assert not sent(client, SendVideo) and "allaqachon" in client.alerts()[0]
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=second))
+    assert not sent(client, SendVideo) and "tasdiq kutyapti" not in client.all_text(OWNER)
