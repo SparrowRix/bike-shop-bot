@@ -22,6 +22,15 @@ def test_clean_product_checks_values_and_computes_height():
     assert product["price_heard"] == "olti million"
 
 
+def test_parts_of_the_video_are_read():
+    parts = [(0, 4.5), (9, 9.5), (20, 10), ("1", 5), (None, 5), (-1, 5), (True, 5), (4.5, 1e9)]
+    products = read_products(reply([BIKE | {"start_second": start, "end_second": end} for start, end in parts]))
+    assert (products[0]["clip_from"], products[0]["clip_to"]) == (0, 4.5)
+    assert not any("clip_from" in product for product in products[1:])
+    (single,) = read_products(reply([BIKE | {"start_second": 0, "end_second": 5}]))
+    assert "clip_from" not in single  # bitta mahsulotli video kesilmaydi
+
+
 def test_invalid_values_become_unknown():
     product = clean_product(BIKE | {"type": "helmet", "brake": "maybe", "price": 5, "stock": -1, "size": "XL"})
     assert [product[f] for f in ("type", "brake", "price", "stock", "height_min")] == [None] * 5

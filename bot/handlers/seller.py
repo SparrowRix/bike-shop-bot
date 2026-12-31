@@ -281,7 +281,6 @@ async def video_draft(
         db.cancel_draft(callback_data.id)
         await call.answer("Bekor qilindi")
         await replace_buttons(call)
-        await publish_video(bot, db, video_id, call.message.answer)  # shu videodan saqlangan boshqa mahsulot bo'lsa
         return
     if callback_data.action == "save" and not missing:
         product_id = db.save_draft(callback_data.id, draft)
@@ -309,19 +308,6 @@ async def publish_again(call: CallbackQuery, callback_data: kb.PublishCb, db: Da
     await call.answer()
     await replace_buttons(call)
     await publish_video(bot, db, callback_data.video, call.message.answer)
-
-
-@router.callback_query(kb.PublishNowCb.filter())
-@flags.right("products")
-async def publish_now(call: CallbackQuery, callback_data: kb.PublishNowCb, db: Database, bot: Bot) -> None:
-    """Qolgan kartalar keyin tasdiqlansa, katalogga qo'shiladi, lekin bu postga kirmaydi."""
-    video = db.get_video(callback_data.video)
-    if not video or video["published"]:
-        await call.answer("Video allaqachon chiqqan.", show_alert=True)
-        return
-    await call.answer()
-    await replace_buttons(call)
-    await publish_video(bot, db, callback_data.video, call.message.answer, now=True)
 
 
 def missing_fields(draft: dict) -> list[str]:
@@ -497,7 +483,7 @@ async def review_save(call: CallbackQuery, state: FSMContext, db: Database, bot:
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "cancel"))
 @flags.right("products")
-async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
+async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database) -> None:
     data = await state.get_data()
     video_draft_id = data.get("video_draft")
     if video_draft_id:
@@ -505,8 +491,6 @@ async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database, bo
     await state.clear()
     await call.answer("Bekor qilindi")
     await replace_buttons(call)
-    if video_draft_id:
-        await publish_video(bot, db, data["video"], call.message.answer)
 
 
 @router.message(Draft.review, ~F.text.startswith("/"))

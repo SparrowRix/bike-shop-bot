@@ -45,10 +45,12 @@ SCHEMA = {
                     "price_heard": _nullable("string", "The exact words or text the price was taken from"),
                     "stock": _nullable("integer", "Number of units, only if stated"),
                     "best_second": _nullable("number", "Second of the video where the whole product is seen best"),
+                    "start_second": _nullable("number", "Second where the part of the video about this product starts"),
+                    "end_second": _nullable("number", "Second where that part ends"),
                     "note": _nullable("string", "Other useful stated facts, in Uzbek, under 150 characters"),
                 },
                 "required": ["section", "name", "type", "size", "color", "brake", "fits",
-                             "price", "price_heard", "stock", "best_second", "note"],
+                             "price", "price_heard", "stock", "best_second", "start_second", "end_second", "note"],
             },
         }
     },
@@ -72,6 +74,9 @@ Rules:
 - The same product shown several times is one product.
 - best_second is the moment, in seconds from the start, when the whole product is in the frame, sharp and not
   covered by a hand. It becomes the product's cover picture.
+- start_second and end_second bound the part of the video about this product: from the moment the seller turns to it
+  until they move on to the next one, including everything said about it, its price too. Parts of different products
+  must not overlap. If the product is shown in several places, give the longest part.
 - If nothing is for sale (a ride, a greeting, a joke), return an empty list.
 
 Type keys by section:
@@ -100,6 +105,9 @@ def clean_product(raw: dict) -> dict | None:
     second = raw.get("best_second")
     if type(second) in (int, float) and 0 <= second <= MAX_SECOND:
         product["frame_at"] = round(second, 1)
+    start, end = raw.get("start_second"), raw.get("end_second")
+    if all(type(value) in (int, float) and 0 <= value <= MAX_SECOND for value in (start, end)) and end - start >= 1:
+        product |= {"clip_from": round(start, 1), "clip_to": round(end, 1)}
     return product
 
 
@@ -114,7 +122,11 @@ def read_products(response: dict) -> list[dict]:
         products = [clean_product(item) for item in items[:MAX_PRODUCTS]]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise GeminiError("Gemini javobini o'qib bo'lmadi") from error
-    return [product for product in products if product]
+    products = [product for product in products if product]
+    if len(products) == 1:  # videoda bitta mahsulot: kesish shart emas
+        products[0].pop("clip_from", None)
+        products[0].pop("clip_to", None)
+    return products
 
 
 class Gemini:

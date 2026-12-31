@@ -137,6 +137,16 @@ async def test_cover_is_taken_from_chosen_second(shop, add_video, tmp_path, seco
     assert image.size == (400, 400) and (red > blue) == (color == "red")
 
 
+async def test_product_page_plays_only_its_part(shop, add_video, tmp_path):
+    product = add_video(clip_from=0, clip_to=1)
+    whole = tmp_path / "media" / "u____1.mp4"
+    make_video(whole)
+    body = await (await shop.get(f"/media/video/{product}")).read()
+    with av.open(io.BytesIO(body)) as clip:
+        assert 0.5 < clip.duration / av.time_base < 1.5
+    assert (await shop.get(f"/media/thumb/{product}")).status == 200 and whole.exists()
+
+
 async def test_old_media_is_removed(client, db, add_video, tmp_path):
     add_video()
     (tmp_path / "eski.mp4").write_bytes(b"x")

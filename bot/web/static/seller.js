@@ -251,9 +251,7 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
       submitForm([
         draft.price_heard && el("p", { className: "warn" }, `Narx shu so'zlardan olindi: «${draft.price_heard}»`),
         ...nodes,
-        draft.channel && el("p", { className: "warn" }, draft.cards > 1
-          ? `Bu videoda yana ${draft.cards - 1} ta karta bor. Hammasi yopilgach, video ${draft.channel} kanaliga chiqadi.`
-          : `Tasdiqlasangiz, video ${draft.channel} kanaliga ham chiqadi.`),
+        draft.channel && el("p", { className: "warn" }, `Tasdiqlasangiz, video ${draft.channel} kanaliga ham chiqadi.`),
         el("button", { type: "button", className: "link", onclick: (e) => cancel(e.currentTarget) }, "Kartani bekor qilish"),
       ].filter(Boolean), "Tasdiqlash", async () =>
         finish(await api("api/seller/draft", { id: draft.id, action: "save", values: changed() }))));

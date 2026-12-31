@@ -93,7 +93,7 @@ def state(db: Database, rights: set[str]) -> dict:
         drafts.append({
             "id": draft["id"], "section": draft["data"]["section"], "name": draft["data"].get("name"),
             "price": draft["data"].get("price"), "price_heard": draft["data"].get("price_heard"),
-            "channel": target[1] if target else None, "cards": db.count_open_cards(draft["video_id"]), "values": form_values(draft["data"]),
+            "channel": target[1] if target else None, "values": form_values(draft["data"]),
         })
     keys = ("id", "created_at", "status", "preorder", "product_id", "product_name", "price", "name", "phone",
             "username", "height")
@@ -229,8 +229,8 @@ async def draft_action(request: web.Request) -> web.Response:
         return fail(409, "Bu karta allaqachon yopilgan.")
     if body.get("action") == "cancel":
         db.cancel_draft(draft_id)
-        note = "Karta bekor qilindi."
-    elif body.get("action") == "save":
+        return done(request, "Karta bekor qilindi.")
+    if body.get("action") == "save":
         try:
             values = read_values(draft["section"], body.get("values"))
         except ValueError as error:
@@ -239,7 +239,6 @@ async def draft_action(request: web.Request) -> web.Response:
         if missing:
             return fail(400, f"{LABELS[missing[0]]}: to'ldirish shart.")
         db.save_draft(draft_id, draft | values)
-        note = "Mahsulot katalogga qo'shildi."
     else:
         return fail(400, "Noma'lum amal.")
     # Kanalga chiqqani yoki chiqmagani haqida bot sotuvchiga o'zi yozadi.
@@ -248,7 +247,7 @@ async def draft_action(request: web.Request) -> web.Response:
         await publish_video(bot, db, db.draft_video(draft_id), answer)
     except TelegramAPIError:
         log.warning("Karta #%s: kanal natijasi haqida sotuvchiga xabar bormadi", draft_id)
-    return done(request, note)
+    return done(request, "Mahsulot katalogga qo'shildi.")
 
 
 @allowed("products")

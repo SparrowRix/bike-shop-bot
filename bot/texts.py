@@ -88,15 +88,8 @@ def product_card(product: dict) -> str:
     return "\n".join(lines)
 
 
-def channel_post(products: list[dict]) -> str:
-    ending = "\n\n🛒 Buyurtma va savollar uchun pastdagi tugmani bosing."
-    text = ""
-    for product in products:
-        block = ("\n\n" if text else "") + product_facts(product)
-        if len(text + block + ending) > 4096:  # Telegram xabari chegarasi
-            break
-        text += block
-    return text + ending
+def channel_post(product: dict) -> str:
+    return product_facts(product) + "\n\n🛒 Buyurtma va savollar uchun pastdagi tugmani bosing."
 
 
 def parse_channel(settings: dict[str, str]) -> tuple[int, str] | None:

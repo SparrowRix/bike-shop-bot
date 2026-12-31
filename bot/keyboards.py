@@ -74,10 +74,6 @@ class PublishCb(CallbackData, prefix="pub"):
     video: int
 
 
-class PublishNowCb(CallbackData, prefix="pubnow"):
-    video: int
-
-
 class ManualCb(CallbackData, prefix="man"):
     video: int
 
@@ -212,19 +208,10 @@ def publish_again(video_id: int) -> InlineKeyboardMarkup:
     return _markup([[_button("📢 Kanalga chiqarish", PublishCb(video=video_id))]])
 
 
-def publish_now(video_id: int) -> InlineKeyboardMarkup:
-    return _markup([[_button("📢 Tayyorlari bilan hozir chiqarish", PublishNowCb(video=video_id))]])
-
-
-def order_links(bot_username: str, products: list[dict]) -> InlineKeyboardMarkup:
-    """Kanal postidagi tugmalar: xaridorni botda aynan shu mahsulotga olib boradi."""
-    return _markup([
-        [InlineKeyboardButton(
-            text="🛒 Buyurtma berish" if len(products) == 1 else f"🛒 {product['name'][:40]}",
-            url=f"https://t.me/{bot_username}?start=p{product['id']}",
-        )]
-        for product in products
-    ])
+def order_link(bot_username: str, product: dict) -> InlineKeyboardMarkup:
+    """Kanal postidagi tugma: xaridorni botda aynan shu mahsulotga olib boradi."""
+    return _markup([[InlineKeyboardButton(
+        text="🛒 Buyurtma berish", url=f"https://t.me/{bot_username}?start=p{product['id']}")]])
 
 
 def manual_entry(video_id: int) -> InlineKeyboardMarkup:

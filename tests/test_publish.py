@@ -1,13 +1,17 @@
+import io
+from pathlib import Path
+
+import av
 import pytest
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import DeleteMessage, GetMe, SendDocument, SendMessage, SendVideo, SendVideoNote
 
-from bot.publish import publish_notice
 from bot import keyboards as kb
 from bot.db import Database
 from bot.gemini import clean_product
 from tests.conftest import ALI, OWNER, bot_admin
 from tests.test_gemini import BIKE
+from tests.test_web import make_video
 from tests.test_video import CHANNEL, VIDEO, gemini, post, tick, worker  # noqa: F401
 
 ERROR = TelegramBadRequest(method=GetMe(), message="not enough rights")
@@ -61,15 +65,18 @@ async def test_edited_values_are_posted_once(client, worker, gemini, db, channel
     assert not sent(client, SendVideo)
 
 
-async def test_several_products_make_one_post(client, worker, gemini, channel):
+async def test_every_product_gets_its_own_post(client, worker, gemini, db, channel):
     await analyzed(client, worker, gemini, {}, {"name": "Route"}, {"name": "Chicano"})
-    await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))
-    await client.press(OWNER, kb.VideoDraftCb(action="save", id=2))
-    assert not sent(client, SendVideo)
+    links = set()
+    for number, name in ((1, "Java"), (2, "Route")):
+        await client.press(OWNER, kb.VideoDraftCb(action="save", id=number))
+        (video,) = sent(client, SendVideo)
+        assert name in video.caption and urls(video) == [f"https://t.me/shop_bot?start=p{number}"]
+        assert f"«{name}»" in client.all_text(OWNER)
+        links.add(db.get_product(number)["video_url"])
+    assert len(links) == 2
     await client.press(OWNER, kb.VideoDraftCb(action="cancel", id=3))
-    video = sent(client, SendVideo)[0]
-    assert "Java" in video.caption and "Route" in video.caption and "Chicano" not in video.caption
-    assert urls(video) == ["https://t.me/shop_bot?start=p1", "https://t.me/shop_bot?start=p2"]
+    assert not sent(client, SendVideo)
 
 
 async def test_cancelled_video_is_not_posted(client, worker, gemini, channel):
@@ -86,12 +93,11 @@ async def test_round_video_gets_separate_text(client, worker, gemini, channel):
     assert "6 000 000" in text.text and text.reply_parameters and urls(text)
 
 
-async def test_long_text_goes_to_separate_message(client, worker, gemini, channel):
-    await analyzed(client, worker, gemini, *({"name": f"Velo {n}", "note": "x" * 190} for n in range(6)))
-    for number in range(1, 7):
-        await client.press(OWNER, kb.VideoDraftCb(action="save", id=number))
-    assert sent(client, SendVideo)[0].caption is None
-    assert len(sent(client, SendMessage)[0].text) <= 4096
+async def test_long_text_goes_to_separate_message(client, worker, gemini, channel, monkeypatch):
+    monkeypatch.setattr("bot.publish.CAPTION_LIMIT", 50)
+    await analyzed(client, worker, gemini)
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))
+    assert sent(client, SendVideo)[0].caption is None and "Java" in sent(client, SendMessage)[0].text
 
 
 async def test_video_file(client, worker, gemini, channel):
@@ -143,7 +149,7 @@ async def test_round_video_without_text_is_removed(client, worker, gemini, db, c
 
     client.session.make_request = broken
     await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))
-    assert sent(client, DeleteMessage) and db.get_video(1)["published"] == 0
+    assert sent(client, DeleteMessage) and len(db.unpublished_products(1)) == 1
 
 
 async def test_manually_entered_video_is_posted(client, db, channel):
@@ -252,34 +258,85 @@ def test_old_database_is_upgraded(tmp_path):
 # --- bir videoda bir nechta mahsulot ---
 
 @pytest.fixture
-def cards(db):
-    video = db.add_video(file_id="f", unique_id="many", mime_type="video/mp4", video_url=None, caption=None, queued=True)
-    db.finish_video(video, [{"section": "bike", "name": name, "price": 1, "stock": 1} for name in ("Cello", "Trek", "Java")])
-    return video, [draft["id"] for draft in db.unsent_drafts()]
+def cards(db, client, tmp_path):
+    """Uch soniyalik video: Cello qizil qismda, Trek ko'k qismda, Java vaqti noma'lum."""
+    make_video(tmp_path / "v.mp4")
+
+    async def stream(*args, **kwargs):
+        yield (tmp_path / "v.mp4").read_bytes()
+    client.session.stream_content = stream
+
+    def _cards(kind="video"):
+        video = db.add_video(file_id="whole", unique_id="many", mime_type="video/mp4", video_url=None, caption=None,
+                             queued=True, kind=kind)
+        times = {"Cello": {"clip_from": 0, "clip_to": 1}, "Trek": {"clip_from": 1.1, "clip_to": 3}, "Java": {}}
+        db.finish_video(video, [{"section": "bike", "name": name, "price": 1, "stock": 1} | clip
+                                for name, clip in times.items()])
+        return [draft["id"] for draft in db.unsent_drafts()]
+    return _cards
 
 
-async def test_seller_is_told_what_the_post_waits_for(client, db, channel, cards):
-    video, (first, second, third) = cards
-    assert "yana 2 ta karta" in publish_notice(db, video)
-    await client.press(OWNER, kb.VideoDraftCb(action="save", id=first))
-    assert "yana 2 ta karta tasdiq kutyapti" in client.all_text(OWNER) and not sent(client, SendVideo)
-    assert kb.PublishNowCb(video=video).pack() in client.buttons()
-    await client.press(OWNER, kb.VideoDraftCb(action="cancel", id=second))
-    assert "yana 1 ta karta" in client.all_text(OWNER)
-    assert "Tasdiqlasangiz" in publish_notice(db, video)
-    await client.press(OWNER, kb.VideoDraftCb(action="save", id=third))
-    assert len(sent(client, SendVideo)) == 1 and "tasdiq kutyapti" not in client.all_text(OWNER)
+@pytest.fixture
+def uploads(client):
+    """Kanalga yuborilgan fayllarning nusxasi: vaqtinchalik fayl keyin o'chadi."""
+    seen, original = [], client.session.make_request
+
+    async def spy(bot, method, timeout=None):
+        if isinstance(method, (SendVideo, SendVideoNote)) and method.chat_id == -100:
+            file = getattr(method, "video", None) or method.video_note
+            seen.append(file if isinstance(file, str) else Path(file.path).read_bytes())
+        return await original(bot, method, timeout)
+    client.session.make_request = spy
+    return seen
 
 
-async def test_ready_products_can_be_posted_now(client, db, channel, cards):
-    video, (first, second, _) = cards
-    await client.press(OWNER, kb.PublishNowCb(video=video))
-    assert not sent(client, SendVideo) and not db.get_video(video)["published"]  # hali tayyor mahsulot yo'q
-    await client.press(OWNER, kb.VideoDraftCb(action="save", id=first))
-    await client.press(OWNER, kb.PublishNowCb(video=video))
-    post = sent(client, SendVideo)
-    assert len(post) == 1 and "Cello" in post[0].caption and "Trek" not in post[0].caption
-    await client.press(OWNER, kb.PublishNowCb(video=video))
-    assert not sent(client, SendVideo) and "allaqachon" in client.alerts()[0]
-    await client.press(OWNER, kb.VideoDraftCb(action="save", id=second))
-    assert not sent(client, SendVideo) and "tasdiq kutyapti" not in client.all_text(OWNER)
+def colours(data):
+    with av.open(io.BytesIO(data)) as file:
+        pixels = [frame.to_image().getpixel((60, 100)) for frame in file.decode(video=0)]
+    return ["red" if red > blue else "blue" for red, _, blue in pixels]
+
+
+async def test_post_has_only_its_part_of_the_video(client, channel, cards, uploads):
+    for draft in cards():
+        await client.press(OWNER, kb.VideoDraftCb(action="save", id=draft))
+    first, second, third = uploads
+    assert set(colours(first)) == {"red"} and set(colours(second)) == {"blue"}
+    assert third == "whole"  # vaqti noma'lum mahsulot butun video bilan chiqadi
+
+
+async def test_clip_has_size_and_length(client, channel, cards):
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=cards()[0]))
+    (video,) = sent(client, SendVideo)
+    assert (video.width, video.height, video.duration) == (120, 200, 1)
+
+
+async def test_round_video_is_cut_too(client, channel, cards, uploads):
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=cards("video_note")[1]))
+    assert sent(client, SendVideoNote) and "Trek" in sent(client, SendMessage)[0].text
+    assert set(colours(uploads[0])) == {"blue"}
+
+
+async def test_broken_video_is_posted_whole(client, channel, cards, uploads):
+    draft = cards()[0]
+
+    async def broken(*args, **kwargs):
+        yield b"x"
+    client.session.stream_content = broken
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=draft))
+    assert uploads == ["whole"]
+
+
+def test_published_videos_stay_published_after_upgrade(tmp_path):
+    path = str(tmp_path / "shop.db")
+    old = Database(path)
+    for published in (1, 0):
+        video = old.add_video(file_id="f", unique_id="u", mime_type="video/mp4", video_url=None, caption=None, queued=False)
+        old.add_video_product(video, {"section": "acc", "name": "Qulf", "stock": 1})
+        old.conn.execute("UPDATE videos SET published = ? WHERE id = ?", (published, video))
+    old.conn.commit()
+    old.conn.execute("ALTER TABLE drafts DROP COLUMN published")
+    old.close()
+    for _ in range(2):
+        new = Database(path)
+        assert [len(new.unpublished_products(video)) for video in (1, 2)] == [0, 1]
+        new.close()

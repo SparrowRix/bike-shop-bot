@@ -100,6 +100,7 @@ CUSTOMERS = "user_id NOT IN (SELECT user_id FROM sellers WHERE status = 'active'
 PRODUCT_COLUMNS = (
     "section", "name", "type", "size", "height_min", "height_max", "color",
     "brake", "fits", "price", "stock", "note", "video_url", "frame_at",
+    "clip_from", "clip_to",
 )
 
 
@@ -131,16 +132,21 @@ class Database:
         self.conn.executescript(SCHEMA)
         self._add_columns("videos", kind="TEXT NOT NULL DEFAULT 'video'", source_chat_id="INTEGER",
                           published="INTEGER NOT NULL DEFAULT 0", added_by="INTEGER")
-        self._add_columns("products", frame_at="REAL")
+        self._add_columns("products", frame_at="REAL", clip_from="REAL", clip_to="REAL")
         self._add_columns("drafts", product_id="INTEGER")
+        if self._add_columns("drafts", published="INTEGER NOT NULL DEFAULT 0"):
+            with self.conn:  # ilgari videoning hamma mahsuloti bitta postda chiqar edi
+                self.conn.execute("UPDATE drafts SET published = 1 WHERE status = 'saved'"
+                                  " AND video_id IN (SELECT id FROM videos WHERE published = 1)")
 
-    def _add_columns(self, table: str, **columns: str) -> None:
-        """Eski bazaga keyin qo'shilgan ustunlarni qo'shadi."""
+    def _add_columns(self, table: str, **columns: str) -> bool:
+        """Eski bazaga keyin qo'shilgan ustunlarni qo'shadi. Yangi ustun qo'shilsa, True."""
         existing = {row["name"] for row in self._all(f"PRAGMA table_info({table})")}
         with self.conn:
             for name, definition in columns.items():
                 if name not in existing:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+        return not columns.keys() <= existing
 
     def move_old_relays(self, owner_id: int) -> None:
         """Bitta sotuvchi davridagi xabarlar egasining chatiga tegishli edi."""
@@ -205,7 +211,7 @@ class Database:
     def product_videos(self) -> dict[int, dict]:
         """Sotuvdagi mahsulot raqami va uning videosi."""
         rows = self._all(
-            "SELECT d.product_id, v.id, v.file_id, v.unique_id, p.frame_at FROM drafts d"
+            "SELECT d.product_id, v.id, v.file_id, v.unique_id, p.frame_at, p.clip_from, p.clip_to FROM drafts d"
             " JOIN videos v ON v.id = d.video_id JOIN products p ON p.id = d.product_id"
             " WHERE d.status = 'saved' AND p.active = 1"
         )
@@ -466,41 +472,23 @@ class Database:
     def draft_video(self, draft_id: int) -> int:
         return self._one("SELECT video_id FROM drafts WHERE id = ?", (draft_id,))["video_id"]
 
-    def video_products(self, video_id: int) -> list[dict]:
+    def unpublished_products(self, video_id: int) -> list[dict]:
         return self._all(
             "SELECT p.* FROM drafts d JOIN products p ON p.id = d.product_id"
-            " WHERE d.video_id = ? AND d.status = 'saved' AND p.active = 1 ORDER BY d.id",
+            " WHERE d.video_id = ? AND d.status = 'saved' AND d.published = 0 AND p.active = 1 ORDER BY d.id",
             (video_id,),
         )
 
-    def count_open_cards(self, video_id: int) -> int:
-        return self._one("SELECT count(*) AS total FROM drafts WHERE video_id = ? AND status IN ('new', 'open')",
-                         (video_id,))["total"]
-
-    def claim_publication(self, video_id: int, now: bool = False) -> bool:
-        """Video bir marta chiqadi: kamida bitta mahsulot saqlangan va hamma kartalar yopilgan bo'lsa.
-
-        now: sotuvchi qolgan kartalarni kutmaslikni so'radi.
-        """
-        if not self.video_products(video_id):
-            return False
+    def claim_publication(self, product_id: int) -> bool:
+        """Mahsulot kanalga bir marta chiqadi."""
         with self.conn:
             cursor = self.conn.execute(
-                "UPDATE videos SET published = 1 WHERE id = ? AND published = 0 AND (? OR NOT EXISTS"
-                " (SELECT 1 FROM drafts WHERE video_id = videos.id AND status IN ('new', 'open')))",
-                (video_id, now),
-            )
+                "UPDATE drafts SET published = 1 WHERE product_id = ? AND published = 0", (product_id,))
         return cursor.rowcount == 1
 
-    def release_publication(self, video_id: int) -> None:
+    def release_publication(self, product_id: int) -> None:
         with self.conn:
-            self.conn.execute("UPDATE videos SET published = 0 WHERE id = ?", (video_id,))
-
-    def set_video_link(self, product_ids: list[int], link: str) -> None:
-        with self.conn:
-            self.conn.executemany(
-                "UPDATE products SET video_url = ? WHERE id = ?", [(link, product_id) for product_id in product_ids]
-            )
+            self.conn.execute("UPDATE drafts SET published = 0 WHERE product_id = ?", (product_id,))
 
     # --- sozlamalar va savollar ---
 

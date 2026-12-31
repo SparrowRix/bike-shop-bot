@@ -8,6 +8,8 @@ from pathlib import Path
 import av
 from aiogram import Bot
 
+from bot.video import cut_clip
+
 COVER_SIZE = 400
 DEFAULT_SECOND = 1.0  # sotuvchi odatda videoni mahsulotni to'liq ko'rsatib boshlaydi
 
@@ -42,7 +44,9 @@ class MediaCache:
 
     def path(self, video: dict, kind: str) -> Path:
         name = re.sub(r"[^\w-]", "_", video["unique_id"])
-        return self.folder / (f"{name}.mp4" if kind == "video" else f"{name}.{cover_second(video):.1f}.jpg")
+        if kind == "video" and has_clip(video):
+            return self.folder / f"{name}.{video['clip_from']:.1f}-{video['clip_to']:.1f}.mp4"
+        return self.folder / (f"{name}.{cover_second(video):.1f}.jpg" if kind == "thumb" else f"{name}.mp4")
 
     async def get(self, video: dict, kind: str) -> Path:
         path = self.path(video, kind)
@@ -50,11 +54,14 @@ class MediaCache:
             if not path.exists():
                 part = path.with_suffix(".part")
                 try:
-                    if kind == "video":
+                    if kind == "video" and has_clip(video):
+                        source = await self.get(video, "full")
+                        await asyncio.to_thread(cut_clip, source, part, video["clip_from"], video["clip_to"])
+                    elif kind in ("video", "full"):
                         file = await self.bot.get_file(video["file_id"], request_timeout=300)
                         await self.bot.download_file(file.file_path, destination=part, timeout=120)
                     else:
-                        source = await self.get(video, "video")
+                        source = await self.get(video, "full")
                         await asyncio.to_thread(save_cover, source, part, cover_second(video))
                     part.replace(path)
                 finally:
@@ -63,10 +70,14 @@ class MediaCache:
 
     def clean(self, videos: list[dict]) -> None:
         """Katalogdan chiqqan mahsulotlarning fayllarini o'chiradi."""
-        keep = {self.path(video, kind).name for video in videos for kind in ("video", "thumb")}
+        keep = {self.path(video, kind).name for video in videos for kind in ("video", "full", "thumb")}
         for file in self.folder.iterdir():
             if file.is_file() and file.name not in keep:
                 file.unlink()
+
+
+def has_clip(video: dict) -> bool:
+    return video.get("clip_from") is not None and video.get("clip_to") is not None
 
 
 def cover_second(video: dict) -> float:
