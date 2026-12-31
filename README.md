@@ -55,7 +55,9 @@ docker compose run --rm -v "./videolar:/videos:ro" bot python -m bot.check_video
 
 ## Kanalga chiqarish
 
-Botni kanalga administrator qilib, **Post Messages** huquqini bering. Sotuvchi buni o'zi qilsa, kanal avtomatik ulanadi, aks holda `/sozlamalar` → **Kanal** da belgilanadi. Shundan keyin botga yuborilgan video tasdiqlangach, ma'lumoti va «Buyurtma berish» tugmasi bilan kanalga chiqadi. Bir videoda bir nechta mahsulot bo'lsa, har biri o'z lavhasi bilan alohida post bo'ladi: lavha vaqtini Gemini aniqlaydi, aniqlay olmasa, butun video chiqadi. Kanalning o'zidan olingan video qayta chiqarilmaydi.
+Botni kanalga administrator qilib, **Post Messages** huquqini bering. Sotuvchi buni o'zi qilsa, kanal avtomatik ulanadi, aks holda `/sozlamalar` → **Kanal** da belgilanadi. Shundan keyin botga yuborilgan video tasdiqlangach, ma'lumoti va «Buyurtma berish» tugmasi bilan kanalga chiqadi. Bir videoda bir nechta mahsulot bo'lsa, har biri o'z lavhasi bilan alohida post bo'ladi: lavha vaqtini Gemini aniqlaydi, aniqlay olmasa, butun video chiqadi.
+
+Mahsulot o'zgarsa, kanaldagi post bir necha soniyada o'zi yangilanadi: yangi narx va ma'lumot yoziladi, qolmagan mahsulotga «Sotildi», katalogdan olinganiga «Sotuvda yo'q» deb qo'yiladi. Kelishuv bekor bo'lib, mahsulot qaytsa, belgi olinadi. Kanalning o'zidan olingan video qayta chiqarilmaydi.
 
 ## Mini app
 

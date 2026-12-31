@@ -6,6 +6,7 @@ from bot.backup import run_backups
 from bot.config import load_config
 from bot.db import Database
 from bot.gemini import Gemini
+from bot.publish import run_post_updates
 from bot.web.server import start_web
 from bot.worker import VideoWorker
 
@@ -18,7 +19,7 @@ async def main() -> None:
     bot = create_bot(config)
     dp = create_dispatcher(config, db)
     web = None
-    tasks = [asyncio.create_task(run_backups(bot, db, config))]
+    tasks = [asyncio.create_task(run_backups(bot, db, config)), asyncio.create_task(run_post_updates(bot, db))]
     try:
         await set_commands(bot, config, db)
         if config.gemini_api_key:

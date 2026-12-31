@@ -3,12 +3,13 @@ from pathlib import Path
 
 import av
 import pytest
-from aiogram.exceptions import TelegramBadRequest
-from aiogram.methods import DeleteMessage, GetMe, SendDocument, SendMessage, SendVideo, SendVideoNote
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
+from aiogram.methods import DeleteMessage, EditMessageCaption, EditMessageText, GetMe, SendDocument, SendMessage, SendVideo, SendVideoNote
 
 from bot import keyboards as kb
 from bot.db import Database
 from bot.gemini import clean_product
+from bot.publish import refresh_posts
 from tests.conftest import ALI, OWNER, bot_admin
 from tests.test_gemini import BIKE
 from tests.test_web import make_video
@@ -340,3 +341,80 @@ def test_published_videos_stay_published_after_upgrade(tmp_path):
         new = Database(path)
         assert [len(new.unpublished_products(video)) for video in (1, 2)] == [0, 1]
         new.close()
+
+
+# --- kanaldagi postni yangilab turish ---
+
+@pytest.fixture
+def refresh(client, db):
+    async def _refresh(method=EditMessageCaption):
+        client.session.calls.clear()
+        await refresh_posts(client.bot, db)
+        return sent(client, method)
+    return _refresh
+
+
+@pytest.fixture
+async def posted(client, worker, gemini, db, channel):
+    await analyzed(client, worker, gemini)
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))
+    return db.get_product(1)
+
+
+async def test_new_price_reaches_the_post(refresh, posted, db):
+    assert not await refresh()  # o'zgarish bo'lmasa, kanalga tegilmaydi
+    db.update_product(1, {"price": 5_500_000})
+    (edit,) = await refresh()
+    assert "5 500 000" in edit.caption and urls(edit) == ["https://t.me/shop_bot?start=p1"]
+    assert posted["video_url"].endswith(f"/{edit.message_id}")
+    assert not await refresh()
+
+
+async def test_sold_mark_comes_and_goes_with_the_order(refresh, posted, db):
+    order = db.add_order(user_id=ALI, username=None, name="Ali", phone="+998901234567",
+                         product=posted, height=None, delivery="pickup")
+    assert not await refresh()  # yangi buyurtma hali mahsulotni band qilmaydi
+    db.confirm_order(order["id"])
+    (edit,) = await refresh()
+    assert edit.caption.startswith("❌ <b>Sotildi</b>") and "Oldindan" in edit.reply_markup.inline_keyboard[0][0].text
+    db.sell_order(order["id"])
+    assert not await refresh()
+    db.cancel_deal(order["id"])
+    (edit,) = await refresh()
+    assert "Sotildi" not in edit.caption
+
+
+async def test_removed_product_loses_its_button(refresh, posted, db):
+    db.hide_product(1)
+    (edit,) = await refresh()
+    assert "Sotuvda yo'q" in edit.caption and edit.reply_markup is None
+
+
+async def test_text_under_round_video_is_updated(client, worker, gemini, db, channel, refresh):
+    await analyzed(client, worker, gemini, video_note=FILE | {"length": 1, "duration": 1})
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))
+    video_id = int(db.get_product(1)["video_url"].rsplit("/", 1)[1])
+    db.sell_product(1)
+    (edit,) = await refresh(EditMessageText)
+    assert "Sotildi" in edit.text and edit.message_id == video_id + 1
+
+
+async def test_deleted_post_is_not_retried_but_lost_connection_is(client, refresh, posted, db):
+    client.session.fail_methods[EditMessageCaption] = TelegramNetworkError(method=GetMe(), message="x")
+    db.sell_product(1)
+    with pytest.raises(TelegramNetworkError):
+        await refresh()
+    client.session.fail_methods.clear()
+    assert await refresh()
+    client.session.fail_methods[EditMessageCaption] = ERROR
+    db.update_product(1, {"stock": 1})
+    await refresh()
+    client.session.fail_methods.clear()
+    assert not await refresh()
+
+
+async def test_failed_publication_has_no_post(client, worker, gemini, db, channel):
+    await analyzed(client, worker, gemini)
+    client.session.fail_methods[SendVideo] = ERROR
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))
+    assert not db.list_posts()

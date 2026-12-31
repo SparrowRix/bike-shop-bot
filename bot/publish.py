@@ -7,7 +7,12 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import (
+    TelegramAPIError,
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramRetryAfter,
+)
 from aiogram.types import ChatMemberAdministrator, ChatMemberOwner, FSInputFile, Message, ReplyParameters
 from aiohttp import ClientError
 from av import FFmpegError
@@ -19,6 +24,7 @@ from bot.video import cut_clip
 
 log = logging.getLogger(__name__)
 CAPTION_LIMIT = 1024
+REFRESH_SECONDS = 5
 
 
 async def channel_problem(bot: Bot, owner_id: int, chat_id: int) -> str | None:
@@ -63,7 +69,7 @@ async def publish_video(bot: Bot, db: Database, video_id: int | None, answer: Ca
             continue
         title = texts.quote(product["name"])
         try:
-            post = await send_post(bot, chat_id, video, product)
+            post, card = await send_post(bot, chat_id, video, product)
         except TelegramAPIError as error:
             db.release_publication(product["id"])
             log.warning("Mahsulot #%s kanalga chiqmadi: %s", product["id"], error)
@@ -73,6 +79,7 @@ async def publish_video(bot: Bot, db: Database, video_id: int | None, answer: Ca
                 reply_markup=kb.publish_again(video_id),
             )
             return
+        db.save_post(product["id"], chat_id, card.message_id, card is not post, texts.channel_post(product))
         text = f"📢 «{title}» {texts.quote(name)} kanaliga chiqdi."
         if post.chat.username:
             link = f"https://t.me/{post.chat.username}/{post.message_id}"
@@ -95,7 +102,8 @@ async def make_clip(bot: Bot, video: dict, product: dict, folder: str) -> tuple[
         return None
 
 
-async def send_post(bot: Bot, chat_id: int, video: dict, product: dict) -> Message:
+async def send_post(bot: Bot, chat_id: int, video: dict, product: dict) -> tuple[Message, Message]:
+    """Video xabarini va mahsulot ma'lumoti yozilgan xabarni qaytaradi (odatda ikkalasi bitta)."""
     text = texts.channel_post(product)
     markup = kb.order_link((await bot.me()).username, product)
     # Dumaloq videoga matn yozib bo'lmaydi, uzun matn esa video tagiga sig'maydi.
@@ -112,12 +120,50 @@ async def send_post(bot: Bot, chat_id: int, video: dict, product: dict) -> Messa
             post = await bot.send_document(chat_id, file, **under)
         else:
             post = await bot.send_video(chat_id, file, **under)
+    card = post
     if separate:
         try:
-            await bot.send_message(
+            card = await bot.send_message(
                 chat_id, text, reply_markup=markup, reply_parameters=ReplyParameters(message_id=post.message_id)
             )
         except TelegramAPIError:
             await bot.delete_message(chat_id, post.message_id)  # ma'lumotsiz video kanalda qolmasin
             raise
-    return post
+    return post, card
+
+
+async def refresh_posts(bot: Bot, db: Database) -> None:
+    """Narxi, ma'lumoti yoki soni o'zgargan mahsulotlarning kanaldagi postini to'g'rilaydi."""
+    for product in db.list_posts():
+        text = texts.channel_post(product)
+        if text == product["shown"]:
+            continue
+        chat_id, message_id = product["chat_id"], product["message_id"]
+        place = {"chat_id": chat_id, "message_id": message_id,
+                 "reply_markup": kb.order_link((await bot.me()).username, product)}
+        try:
+            if product["is_text"]:
+                await bot.edit_message_text(text, **place)
+            else:
+                await bot.edit_message_caption(caption=text, **place)
+        except (TelegramBadRequest, TelegramForbiddenError) as error:
+            # Post o'chirilgan yoki allaqachon shunday: qayta urinish foyda bermaydi, keyingi o'zgarishda yana sinaladi.
+            if "not modified" not in str(error):
+                log.warning("Mahsulot #%s posti yangilanmadi: %s", product["id"], error)
+        db.save_post(product["id"], chat_id, message_id, product["is_text"], text)
+
+
+async def run_post_updates(bot: Bot, db: Database) -> None:
+    while True:
+        delay = REFRESH_SECONDS
+        try:
+            await refresh_posts(bot, db)
+        except TelegramRetryAfter as error:
+            delay = error.retry_after
+        except TelegramAPIError as error:  # aloqa uzilgan: keyingi aylanishda qayta uriniladi
+            log.warning("Kanal postlari yangilanmadi: %s", error)
+            delay = 60
+        except Exception:
+            log.exception("Kanal postlarini yangilashda xato")
+            delay = 60
+        await asyncio.sleep(delay)

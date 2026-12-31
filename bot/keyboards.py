@@ -208,10 +208,13 @@ def publish_again(video_id: int) -> InlineKeyboardMarkup:
     return _markup([[_button("📢 Kanalga chiqarish", PublishCb(video=video_id))]])
 
 
-def order_link(bot_username: str, product: dict) -> InlineKeyboardMarkup:
+def order_link(bot_username: str, product: dict) -> InlineKeyboardMarkup | None:
     """Kanal postidagi tugma: xaridorni botda aynan shu mahsulotga olib boradi."""
+    if not product["active"]:
+        return None
+    text = "🛒 Buyurtma berish" if product["stock"] else "⏳ Oldindan buyurtma berish"
     return _markup([[InlineKeyboardButton(
-        text="🛒 Buyurtma berish", url=f"https://t.me/{bot_username}?start=p{product['id']}")]])
+        text=text, url=f"https://t.me/{bot_username}?start=p{product['id']}")]])
 
 
 def manual_entry(video_id: int) -> InlineKeyboardMarkup:

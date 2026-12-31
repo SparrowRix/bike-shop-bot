@@ -89,7 +89,12 @@ def product_card(product: dict) -> str:
 
 
 def channel_post(product: dict) -> str:
-    return product_facts(product) + "\n\n🛒 Buyurtma va savollar uchun pastdagi tugmani bosing."
+    facts = product_facts(product)
+    if not product["active"]:
+        return f"❌ <b>Sotuvda yo'q</b>\n\n{facts}"
+    if not product["stock"]:
+        return f"❌ <b>Sotildi</b>\n\n{facts}\n\n⏳ Oldindan buyurtma berish uchun pastdagi tugmani bosing."
+    return f"{facts}\n\n🛒 Buyurtma va savollar uchun pastdagi tugmani bosing."
 
 
 def parse_channel(settings: dict[str, str]) -> tuple[int, str] | None:

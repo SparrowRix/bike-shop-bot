@@ -91,6 +91,13 @@ CREATE TABLE IF NOT EXISTS views (
     user_id INTEGER NOT NULL,
     PRIMARY KEY (day, product_id, user_id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS posts (
+    product_id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    is_text INTEGER NOT NULL,
+    shown TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS direct_sales (created_at TEXT NOT NULL, product_id INTEGER NOT NULL);
 """
 
@@ -489,6 +496,17 @@ class Database:
     def release_publication(self, product_id: int) -> None:
         with self.conn:
             self.conn.execute("UPDATE drafts SET published = 0 WHERE product_id = ?", (product_id,))
+
+    def save_post(self, product_id: int, chat_id: int, message_id: int, is_text: bool, shown: str) -> None:
+        """Mahsulot ma'lumoti kanalning qaysi xabarida turgani va unda hozir nima yozilgani."""
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO posts VALUES (?, ?, ?, ?, ?)",
+                              (product_id, chat_id, message_id, int(is_text), shown))
+
+    def list_posts(self) -> list[dict]:
+        """Kanaldagi postlar mahsulotining hozirgi ma'lumoti bilan. Katalogdan olingani ham kiradi."""
+        return self._all("SELECT p.*, chat_id, message_id, is_text, shown FROM posts"
+                         " JOIN products p ON p.id = product_id ORDER BY p.id")
 
     # --- sozlamalar va savollar ---
 
