@@ -1,0 +1,12 @@
+# Mini app uchun: botni proksi (Caddy) turgan tarmoqqa ham ulaydi. README dagi "Mini app" qismi.
+services:
+  bot:
+    networks:
+      default:
+      proxy:
+        aliases: [bike-shop-bot]
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-app_net}

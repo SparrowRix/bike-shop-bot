@@ -4,6 +4,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 
 from bot.catalog import BRAKES, FIELDS, LABELS, SECTIONS, TYPES
@@ -113,8 +114,14 @@ def _grid(buttons: list[InlineKeyboardButton], width: int = 2) -> list[list[Inli
     return [buttons[i:i + width] for i in range(0, len(buttons), width)]
 
 
-def home() -> InlineKeyboardMarkup:
-    rows = [[_button(label, SectionCb(section=key))] for key, label in SECTIONS.items()]
+def _open_shop(label: str, url: str) -> list[list[InlineKeyboardButton]]:
+    """Mini app tugmasi. Mini app o'chiq bo'lsa (url bo'sh), tugma chiqmaydi."""
+    return [[InlineKeyboardButton(text=label, web_app=WebAppInfo(url=url))]] if url else []
+
+
+def home(webapp_url: str = "") -> InlineKeyboardMarkup:
+    rows = _open_shop("🛍 Do'konni ochish", webapp_url)
+    rows += [[_button(label, SectionCb(section=key))] for key, label in SECTIONS.items()]
     rows.append([_button("ℹ️ Yetkazish, kafolat, to'lov", MenuCb(action="terms"))])
     return _markup(rows)
 
@@ -126,9 +133,10 @@ def types(section: str, keys: list[str]) -> InlineKeyboardMarkup:
     return _markup(rows)
 
 
-def pick(product: dict, height: int) -> InlineKeyboardMarkup:
+def pick(product: dict, height: int, webapp_url: str = "") -> InlineKeyboardMarkup:
     label = "🛒 Tanlash" if product["stock"] else "⏳ Oldindan buyurtma"
-    return _markup([[_button(label, PickCb(product=product["id"], height=height))]])
+    rows = _open_shop("▶️ Do'konda ko'rish", webapp_url and f"{webapp_url}/?p={product['id']}")
+    return _markup([[_button(label, PickCb(product=product["id"], height=height))], *rows])
 
 
 def after_results(next_page: PageCb | None) -> InlineKeyboardMarkup:

@@ -55,6 +55,15 @@ docker compose run --rm -v "./videolar:/videos:ro" bot python -m bot.check_video
 
 Botni kanalga administrator qilib, **Post Messages** huquqini bering. Sotuvchi buni o'zi qilsa, kanal avtomatik ulanadi, aks holda `/sozlamalar` → **Kanal** da belgilanadi. Shundan keyin botga yuborilgan video tasdiqlangach, ma'lumoti va «Buyurtma berish» tugmasi bilan kanalga chiqadi. Kanalning o'zidan olingan video qayta chiqarilmaydi.
 
+## Mini app
+
+Xaridor do'konni Telegram ichida ochadi: dumaloq videolar, bo'yga mos velosipedlar, buyurtma va savol. Buyurtma sotuvchiga botdagi kabi keladi.
+
+1. HTTPS manzil kerak. `.env` da `WEBAPP_URL=https://manzil` ni yozing. Sahifa konteynerning 8080 portida ochiladi.
+2. Proksi (Caddy) alohida Docker tarmog'ida bo'lsa, `.env` ga `COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml` ni ham qo'shing. Tarmoq nomi `PROXY_NETWORK` da, standart qiymati `app_net`. Proksida so'rovlarni `bike-shop-bot:8080` ga yo'naltiring.
+
+Videolar birinchi ochilganda Telegramdan yuklanib, `/data/media` da saqlanadi.
+
 ## Katta videolar (20 MB dan ortiq)
 
 Telegram buluti botga 20 MB dan katta faylni bermaydi. Kattaroq video uchun o'z serverimizda rasmiy Bot API serveri ishlaydi:

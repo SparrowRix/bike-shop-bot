@@ -70,6 +70,7 @@ PROMPTS = {
 
 REQUIRED = {"name", "stock"}
 MAX_TEXT = 200
+MIN_HEIGHT, MAX_HEIGHT = 120, 220
 
 # Rama o'lchami (sm) -> mos bo'y (sm). Taxminiy jadval: natijani sotuvchi tasdiqlaydi.
 HEIGHT_TABLE = [
@@ -112,7 +113,7 @@ def parse_price(text: str) -> int:
 
 def parse_height(text: str) -> int:
     match = re.fullmatch(r"\s*(\d{3})\s*(?:sm|cm|см)?\s*", text, re.IGNORECASE)
-    if not match or not 120 <= int(match.group(1)) <= 220:
+    if not match or not MIN_HEIGHT <= int(match.group(1)) <= MAX_HEIGHT:
         raise ValueError("Bo'yingizni santimetrda yozing, masalan: 172")
     return int(match.group(1))
 

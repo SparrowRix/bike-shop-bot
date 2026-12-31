@@ -14,6 +14,8 @@ class Config:
     telegram_api_url: str = ""  # o'z Bot API serverimiz, bo'sh bo'lsa Telegram buluti
     gemini_api_key: str = ""  # bo'sh bo'lsa, sotuvchi ma'lumotni qo'lda kiritadi
     gemini_model: str = "gemini-helium"
+    webapp_url: str = ""  # mini app manzili (https), bo'sh bo'lsa mini app o'chiq
+    webapp_port: int = 8080
 
 
 def _int(name: str, raw: str) -> int:
@@ -35,6 +37,9 @@ def load_config() -> Config:
     if max_video_mb > CLOUD_LIMIT_MB and not api_url:
         logging.warning("TELEGRAM_API_URL yo'q: video chegarasi %s MB bo'lib qoladi", CLOUD_LIMIT_MB)
         max_video_mb = CLOUD_LIMIT_MB
+    webapp_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if webapp_url and not webapp_url.startswith("https://"):
+        raise SystemExit("WEBAPP_URL https:// bilan boshlanishi kerak (.env faylini tekshiring)")
     return Config(
         bot_token=token,
         owner_id=_int("OWNER_ID", os.getenv("OWNER_ID", "").strip()),
@@ -43,4 +48,5 @@ def load_config() -> Config:
         telegram_api_url=api_url,
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         gemini_model=os.getenv("GEMINI_MODEL", "").strip() or "gemini-helium",
+        webapp_url=webapp_url,
     )

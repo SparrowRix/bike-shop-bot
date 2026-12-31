@@ -33,22 +33,25 @@ HOME_TEXT = "Assalomu alaykum! Bu AKAMANAVELIK do'konining yordamchi boti.\nSizg
 
 
 @router.message(CommandStart(deep_link=True, magic=F.args.regexp(r"^p\d{1,12}$")))
-async def start_from_channel(message: Message, command: CommandObject, state: FSMContext, db: Database) -> None:
+async def start_from_channel(
+    message: Message, command: CommandObject, state: FSMContext, db: Database, config: Config
+) -> None:
     """Kanal postidagi tugma: xaridor darrov o'sha mahsulotni ko'radi."""
     await state.clear()
     product = db.get_product(int(command.args[1:]))
     if not product:
-        await message.answer("Bu mahsulot endi sotuvda yo'q. Boshqasini tanlang:", reply_markup=kb.home())
+        await message.answer("Bu mahsulot endi sotuvda yo'q. Boshqasini tanlang:",
+                             reply_markup=kb.home(config.webapp_url))
         return
-    await message.answer(texts.product_card(product), reply_markup=kb.pick(product, 0))
+    await message.answer(texts.product_card(product), reply_markup=kb.pick(product, 0, config.webapp_url))
     await message.answer("Savolingiz bo'lsa, shu yerga yozing.", reply_markup=kb.after_results(None))
 
 
 @router.message(CommandStart())
 @router.message(Command("xaridor"))
-async def start(message: Message, state: FSMContext) -> None:
+async def start(message: Message, state: FSMContext, config: Config) -> None:
     await state.clear()
-    await message.answer(HOME_TEXT, reply_markup=kb.home())
+    await message.answer(HOME_TEXT, reply_markup=kb.home(config.webapp_url))
 
 
 @router.message(Command("bekor"))
@@ -59,10 +62,10 @@ async def cancel(message: Message, state: FSMContext) -> None:
 
 
 @router.callback_query(kb.MenuCb.filter(F.action == "home"))
-async def home(call: CallbackQuery, state: FSMContext) -> None:
+async def home(call: CallbackQuery, state: FSMContext, config: Config) -> None:
     await state.clear()
     await call.answer()
-    await call.message.answer("Sizga nima kerak?", reply_markup=kb.home())
+    await call.message.answer("Sizga nima kerak?", reply_markup=kb.home(config.webapp_url))
 
 
 @router.callback_query(kb.MenuCb.filter(F.action == "terms"))

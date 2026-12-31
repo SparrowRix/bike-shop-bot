@@ -7,7 +7,14 @@ from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import BotCommand, BotCommandScopeChat, LinkPreviewOptions
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeChat,
+    LinkPreviewOptions,
+    MenuButtonCommands,
+    MenuButtonWebApp,
+    WebAppInfo,
+)
 
 from bot.config import Config
 from bot.db import Database
@@ -48,7 +55,11 @@ def create_dispatcher(config: Config, db: Database) -> Dispatcher:
 
 async def set_commands(bot: Bot, config: Config) -> None:
     await bot.set_my_commands(CUSTOMER_COMMANDS)
+    shop = MenuButtonWebApp(text="Do'kon", web_app=WebAppInfo(url=config.webapp_url)) if config.webapp_url else None
+    await bot.set_chat_menu_button(menu_button=shop or MenuButtonCommands())
     try:
+        # Sotuvchida menyu tugmasi buyruqlar ro'yxati bo'lib qoladi.
+        await bot.set_chat_menu_button(chat_id=config.owner_id, menu_button=MenuButtonCommands())
         await bot.set_my_commands(SELLER_COMMANDS, scope=BotCommandScopeChat(chat_id=config.owner_id))
     except TelegramAPIError:
         log.warning("Sotuvchi hali botga /start yozmagan. Yozgach, botni qayta ishga tushiring.")
