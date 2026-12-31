@@ -93,12 +93,29 @@ async def test_edited_card_keeps_changes(client, worker, db):
     await client.send(OWNER, video=VIDEO)
     await tick(client, worker)
     await client.press(OWNER, kb.VideoDraftCb(action="edit", id=1))
-    await client.press(OWNER, kb.DraftCb(action="edit"))
     await client.press(OWNER, kb.EditCb(field="price"))
     await client.send(OWNER, "5 mln")
     assert "olti million" not in client.all_text(OWNER)
     await client.send(OWNER, "/bekor")
     assert db.get_draft(1)["price"] == 5_000_000
+
+
+async def test_edit_button_opens_fields_without_repeating_card(client, worker, db):
+    await client.send(OWNER, video=VIDEO)
+    await tick(client, worker)
+    await client.press(OWNER, kb.VideoDraftCb(action="edit", id=1))
+    assert client.texts(OWNER) == ["«Java»: qaysi maydonni tuzatamiz?"]
+    assert kb.EditCb(field="price").pack() in client.buttons()
+    await client.press(OWNER, kb.DraftCb(action="back"))
+    assert client.texts(OWNER) == []
+    assert any(type(call).__name__ == "DeleteMessage" for call in client.session.calls)
+    await client.press(OWNER, kb.VideoDraftCb(action="edit", id=1))
+    await client.press(OWNER, kb.EditCb(field="stock"))
+    await client.send(OWNER, "3")
+    await client.press(OWNER, kb.VideoDraftCb(action="save", id=1))  # eski kartaning tugmasi
+    assert db.list_products(5, 0)[0]["stock"] == 3
+    await client.send(OWNER, "salom")
+    assert "Sotuvchi bo'limi" in client.all_text(OWNER)  # tuzatish rejimida qolib ketmaydi
 
 
 async def test_limit_reached_retries_and_notifies_once(client, worker, gemini, db):

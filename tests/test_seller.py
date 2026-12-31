@@ -54,6 +54,7 @@ async def test_cancel_and_required_fields(client):
 async def test_edit_does_not_restore_stock_sold_meanwhile(client, add):
     product = add(stock=2)
     await client.press(OWNER, kb.ProductCb(action="edit", id=product))
+    assert client.texts(OWNER) == ["«Route»: qaysi maydonni tuzatamiz?"]
     await client.press(OWNER, kb.EditCb(field="color"))
     await client.send(OWNER, "Qizil")
     client.db.sell_product(product)

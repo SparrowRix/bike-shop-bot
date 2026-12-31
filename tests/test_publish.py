@@ -51,9 +51,9 @@ async def test_confirmed_video_is_posted_with_details(client, worker, gemini, db
 async def test_edited_values_are_posted_once(client, worker, gemini, db, channel):
     await analyzed(client, worker, gemini)
     await client.press(OWNER, kb.VideoDraftCb(action="edit", id=1))
-    assert "kanaliga ham chiqadi" in client.all_text(OWNER)
     await client.press(OWNER, kb.EditCb(field="price"))
     await client.send(OWNER, "5 mln")
+    assert "kanaliga ham chiqadi" in client.all_text(OWNER)
     await client.press(OWNER, kb.DraftCb(action="save"))
     assert "5 000 000" in sent(client, SendVideo)[0].caption
     await client.press(OWNER, kb.PublishCb(video=1))

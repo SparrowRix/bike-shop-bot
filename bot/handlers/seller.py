@@ -22,7 +22,7 @@ from bot import texts
 from bot.catalog import FIELDS, LABELS, PROMPTS, REQUIRED, SECTIONS, empty_field, parse_field
 from bot.config import Config
 from bot.db import Database
-from bot.handlers.common import replace_buttons
+from bot.handlers.common import remove_message, replace_buttons
 from bot.publish import channel_problem, publish_notice, publish_video
 
 log = logging.getLogger(__name__)
@@ -252,13 +252,16 @@ async def video_draft(
         await call.answer("Bu karta allaqachon yopilgan.", show_alert=True)
         return
     video_id = db.draft_video(callback_data.id)
+    missing = missing_fields(draft)
+    closing = callback_data.action == "cancel" or (callback_data.action == "save" and not missing)
+    if closing and (await state.get_data()).get("video_draft") == callback_data.id:
+        await state.clear()  # shu karta tuzatilayotgan edi
     if callback_data.action == "cancel":
         db.cancel_draft(callback_data.id)
         await call.answer("Bekor qilindi")
         await replace_buttons(call)
         await publish_video(bot, db, video_id, call.message)  # shu videodan saqlangan boshqa mahsulot bo'lsa
         return
-    missing = missing_fields(draft)
     if callback_data.action == "save" and not missing:
         product_id = db.save_draft(callback_data.id, draft)
         await call.answer("Saqlandi")
@@ -273,7 +276,10 @@ async def video_draft(
         {"draft": draft, "changes": {}, "product": None, "queue": queue, "video_draft": callback_data.id,
          "video": video_id, "notice": publish_notice(db, video_id)}
     )
-    await ask_next(call.message, state)
+    if callback_data.action == "edit":
+        await choose_field(call.message, state)
+    else:
+        await ask_next(call.message, state)
 
 
 @router.callback_query(kb.PublishCb.filter())
@@ -328,6 +334,14 @@ async def show_review(message: Message, state: FSMContext) -> None:
     await message.answer(text, reply_markup=kb.review())
 
 
+async def choose_field(message: Message, state: FSMContext) -> None:
+    """Karta yuqorida ko'rinib turadi, shuning uchun qayta yuborilmaydi."""
+    await state.set_state(Draft.review)
+    draft = (await state.get_data())["draft"]
+    name = f"«{texts.quote(draft['name'])}»: q" if draft.get("name") else "Q"
+    await message.answer(f"{name}aysi maydonni tuzatamiz?", reply_markup=kb.edit_fields(draft["section"]))
+
+
 async def store_field(message: Message, state: FSMContext, db: Database, values: dict) -> None:
     data = await state.get_data()
     draft = data["draft"] | values
@@ -377,14 +391,15 @@ async def field_skip(call: CallbackQuery, callback_data: kb.SkipCb, state: FSMCo
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "edit"))
 async def review_edit(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
-    section = (await state.get_data())["draft"]["section"]
-    await call.message.answer("Qaysi maydonni tuzatamiz?", reply_markup=kb.edit_fields(section))
+    await choose_field(call.message, state)
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "back"))
 async def review_back(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
-    await show_review(call.message, state)
+    if not (await state.get_data())["changes"]:
+        await state.clear()  # hech narsa o'zgarmadi, yuqoridagi kartaning o'z tugmalari ishlaydi
+    await remove_message(call)
 
 
 @router.callback_query(Draft.review, kb.EditCb.filter(F.field.in_(LABELS)))
@@ -504,7 +519,7 @@ async def product_action(call: CallbackQuery, callback_data: kb.ProductCb, state
     elif action == "edit":
         await call.answer()
         await state.set_data({"draft": product, "changes": {}, "product": product["id"], "queue": []})
-        await show_review(message, state)
+        await choose_field(message, state)
     elif action == "hide":
         await call.answer()
         warning = f"\nUnga {len(orders)} ta ochiq buyurtma bor." if orders else ""
