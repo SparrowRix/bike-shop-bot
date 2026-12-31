@@ -64,6 +64,8 @@ Xaridor do'konni Telegram ichida ochadi: dumaloq videolar, bo'yga mos velosipedl
 
 Videolar birinchi ochilganda Telegramdan yuklanib, `/data/media` da saqlanadi. Muqova videoning o'zidan olinadi: mahsulot eng yaxshi ko'ringan soniyani Gemini tanlaydi, bo'lmasa 1-soniya olinadi.
 
+Sotuvchi (`OWNER_ID`) mini appni ochsa, boshqaruv sahifasi chiqadi: buyurtmalar, mahsulotlar, videodan kelgan kartalar va do'kon shartlari. Huquqni server Telegram imzosi bo'yicha tekshiradi. Lokatsiya va kanal faqat botdagi `/sozlamalar` da o'zgaradi.
+
 ## Katta videolar (20 MB dan ortiq)
 
 Telegram buluti botga 20 MB dan katta faylni bermaydi. Kattaroq video uchun o'z serverimizda rasmiy Bot API serveri ishlaydi:

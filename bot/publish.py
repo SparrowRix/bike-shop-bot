@@ -1,6 +1,7 @@
 """Tasdiqlangan videoni mahsulot ma'lumoti va buyurtma tugmasi bilan do'kon kanaliga chiqaradi."""
 
 import logging
+from collections.abc import Awaitable, Callable
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
@@ -44,7 +45,7 @@ def publish_notice(db: Database, video_id: int | None) -> str:
     return f"\n\n📢 Tasdiqlasangiz, video {texts.quote(channel[1])} kanaliga ham chiqadi." if channel else ""
 
 
-async def publish_video(bot: Bot, db: Database, video_id: int | None, answer_to: Message) -> None:
+async def publish_video(bot: Bot, db: Database, video_id: int | None, answer: Callable[..., Awaitable]) -> None:
     """Videoning hamma kartalari yopilgach, uni bitta post qilib chiqaradi va natijani sotuvchiga yozadi."""
     channel = target_channel(db, video_id)
     if not channel or not db.claim_publication(video_id):
@@ -56,7 +57,7 @@ async def publish_video(bot: Bot, db: Database, video_id: int | None, answer_to:
     except TelegramAPIError as error:
         db.release_publication(video_id)
         log.warning("Video #%s kanalga chiqmadi: %s", video_id, error)
-        await answer_to.answer(
+        await answer(
             f"⚠️ Mahsulot katalogda, lekin video {texts.quote(name)} kanaliga chiqmadi."
             " Bot kanalda administrator ekanini va post joylash huquqini tekshiring.",
             reply_markup=kb.publish_again(video_id),
@@ -67,7 +68,7 @@ async def publish_video(bot: Bot, db: Database, video_id: int | None, answer_to:
         link = f"https://t.me/{post.chat.username}/{post.message_id}"
         db.set_video_link([product["id"] for product in products], link)
         text = texts.with_video(text, link)
-    await answer_to.answer(text)
+    await answer(text)
 
 
 async def send_post(bot: Bot, chat_id: int, video: dict, products: list[dict]) -> Message:

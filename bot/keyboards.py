@@ -126,6 +126,10 @@ def home(webapp_url: str = "") -> InlineKeyboardMarkup:
     return _markup(rows)
 
 
+def seller_app(webapp_url: str) -> InlineKeyboardMarkup | None:
+    return _markup(_open_shop("🛠 Boshqaruvni ochish", webapp_url)) if webapp_url else None
+
+
 def types(section: str, keys: list[str]) -> InlineKeyboardMarkup:
     buttons = [_button(TYPES[section][key], TypeCb(section=section, type=key)) for key in keys]
     label = "Farqi yo'q" if section == "bike" else "Hammasi"

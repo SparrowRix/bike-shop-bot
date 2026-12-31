@@ -17,8 +17,8 @@ from aiogram.types import (
     ReplyKeyboardRemove,
 )
 
+from bot import deals, texts
 from bot import keyboards as kb
-from bot import texts
 from bot.catalog import FIELDS, LABELS, PROMPTS, REQUIRED, SECTIONS, empty_field, parse_field
 from bot.config import Config
 from bot.db import Database
@@ -85,11 +85,11 @@ async def answer_customer(message: Message, target_user: int, bot: Bot) -> None:
 
 
 @router.message(CommandStart())
-async def start(message: Message, command: CommandObject, state: FSMContext) -> None:
+async def start(message: Message, command: CommandObject, state: FSMContext, config: Config) -> None:
     if command.args:
         raise SkipHandler  # kanal postidagi tugma: mahsulotni xaridor ko'rinishida ochadi
     await state.clear()
-    await message.answer(HELP)
+    await message.answer(HELP, reply_markup=kb.seller_app(config.webapp_url))
 
 
 @router.message(Command("bekor"))
@@ -260,14 +260,14 @@ async def video_draft(
         db.cancel_draft(callback_data.id)
         await call.answer("Bekor qilindi")
         await replace_buttons(call)
-        await publish_video(bot, db, video_id, call.message)  # shu videodan saqlangan boshqa mahsulot bo'lsa
+        await publish_video(bot, db, video_id, call.message.answer)  # shu videodan saqlangan boshqa mahsulot bo'lsa
         return
     if callback_data.action == "save" and not missing:
         product_id = db.save_draft(callback_data.id, draft)
         await call.answer("Saqlandi")
         await replace_buttons(call)
         await call.message.answer(saved_text(db, product_id))
-        await publish_video(bot, db, video_id, call.message)
+        await publish_video(bot, db, video_id, call.message.answer)
         return
     await call.answer()
     await state.clear()
@@ -286,7 +286,7 @@ async def video_draft(
 async def publish_again(call: CallbackQuery, callback_data: kb.PublishCb, db: Database, bot: Bot) -> None:
     await call.answer()
     await replace_buttons(call)
-    await publish_video(bot, db, callback_data.video, call.message)
+    await publish_video(bot, db, callback_data.video, call.message.answer)
 
 
 def missing_fields(draft: dict) -> list[str]:
@@ -439,7 +439,7 @@ async def review_save(call: CallbackQuery, state: FSMContext, db: Database, bot:
         await call.answer("Saqlandi")
         await replace_buttons(call)
         await call.message.answer(saved_text(db, product_id))
-        await publish_video(bot, db, video_id, call.message)
+        await publish_video(bot, db, video_id, call.message.answer)
         return
     # Faqat o'zgargan maydonlar yoziladi: tuzatish paytida sotilgan bo'lsa, qoldiq buzilmaydi.
     db.update_product(product_id, data["changes"])
@@ -462,7 +462,7 @@ async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database, bo
     await call.answer("Bekor qilindi")
     await replace_buttons(call)
     if video_draft_id:
-        await publish_video(bot, db, data["video"], call.message)
+        await publish_video(bot, db, data["video"], call.message.answer)
 
 
 @router.message(Draft.review, ~F.text.startswith("/"))
@@ -579,18 +579,12 @@ async def order_confirm(call: CallbackQuery, callback_data: kb.OrderCb, db: Data
     await call.answer("Tasdiqlandi")
     order = db.get_order(callback_data.id)
     await replace_buttons(call, kb.order_actions(order))
-    settings_ = db.get_settings()
-    location = texts.parse_location(settings_)
-    pickup = order["delivery"] == "pickup"
     text = f"✅ Buyurtma {texts.order_line(order)}\nMahsulot xaridorga ajratildi, qoldiq bittaga kamaydi."
-    try:
-        await bot.send_message(order["user_id"], texts.confirmed_text(order, settings_))
-        if pickup and location:
-            await bot.send_location(order["user_id"], latitude=location[0], longitude=location[1])
+    if await deals.tell_confirmed(bot, db, order):
         text += "\nXaridorga xabar yuborildi."
-    except TelegramAPIError:
+    else:
         text += "\n⚠️ Xaridorga xabar yetib bormadi, unga telefon qiling."
-    if pickup and not location:
+    if deals.location_missing(db, order):
         text += ("\n⚠️ Lokatsiya kiritilmagan, xaridorga yuborilmadi. Uni /sozlamalar da belgilang,"
                  " bu xaridorga esa buyurtma xabariga reply qilib yuboring.")
     await call.message.answer(text)
@@ -625,15 +619,8 @@ async def order_undo(call: CallbackQuery, callback_data: kb.OrderCb, db: Databas
     if product:
         text += f"\n{texts.quote(product['name'])}. Qoldiq: {product['stock']} dona."
     if previous == "confirmed":  # xaridorga "olib ketishingiz mumkin" deyilgan edi
-        try:
-            await bot.send_message(
-                order["user_id"],
-                f"«{texts.quote(order['product_name'])}» bo'yicha #{order['id']} buyurtmangiz bekor qilindi."
-                " Savolingiz bo'lsa, shu yerga yozing.",
-            )
-            text += "\nXaridorga xabar berildi."
-        except TelegramAPIError:
-            text += "\n⚠️ Xaridorga xabar yetib bormadi."
+        reached = await deals.tell_cancelled(bot, order)
+        text += "\nXaridorga xabar berildi." if reached else "\n⚠️ Xaridorga xabar yetib bormadi."
     await call.message.answer(text)
 
 
@@ -645,15 +632,9 @@ async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Datab
     await call.answer("Rad etildi")
     await replace_buttons(call)
     order = db.get_order(callback_data.id)
-    result = f"Buyurtma #{order['id']} rad etildi, xaridorga xabar berildi."
-    try:
-        await bot.send_message(
-            order["user_id"],
-            f"Afsus, «{texts.quote(order['product_name'])}» bo'yicha #{order['id']} buyurtmangizni"
-            " sotuvchi qabul qila olmadi. Boshqasini tanlash uchun: /start",
-        )
-    except TelegramAPIError:
-        result = f"Buyurtma #{order['id']} rad etildi, lekin xaridorga xabar yetib bormadi."
+    reached = await deals.tell_rejected(bot, order)
+    result = f"Buyurtma #{order['id']} rad etildi, " + (
+        "xaridorga xabar berildi." if reached else "lekin xaridorga xabar yetib bormadi.")
     await call.message.answer(result)
 
 

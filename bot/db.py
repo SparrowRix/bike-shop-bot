@@ -211,6 +211,9 @@ class Database:
             return self._all(sql + " ORDER BY id")
         return self._all(sql + " AND product_id = ? ORDER BY id", (product_id,))
 
+    def sold_orders(self, limit: int) -> list[dict]:
+        return self._all("SELECT * FROM orders WHERE status = 'sold' ORDER BY id DESC LIMIT ?", (limit,))
+
     def _close_order(self, order_id: int, status: str, allowed: tuple[str, ...]) -> str:
         with self.conn:
             order = self.get_order(order_id)
@@ -313,6 +316,13 @@ class Database:
     def unsent_drafts(self) -> list[dict]:
         rows = self._all("SELECT * FROM drafts WHERE status = 'new' ORDER BY id")
         return [row | {"data": json.loads(row["data"])} for row in rows]
+
+    def open_drafts(self) -> list[dict]:
+        rows = self._all("SELECT * FROM drafts WHERE status IN ('new', 'open') ORDER BY id DESC")
+        return [row | {"data": json.loads(row["data"])} for row in rows]
+
+    def count_pending_videos(self) -> int:
+        return self._one("SELECT count(*) AS total FROM videos WHERE status = 'pending'")["total"]
 
     def mark_draft_sent(self, draft_id: int) -> None:
         with self.conn:

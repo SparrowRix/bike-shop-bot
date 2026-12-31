@@ -56,10 +56,11 @@ def create_dispatcher(config: Config, db: Database) -> Dispatcher:
 async def set_commands(bot: Bot, config: Config) -> None:
     await bot.set_my_commands(CUSTOMER_COMMANDS)
     shop = MenuButtonWebApp(text="Do'kon", web_app=WebAppInfo(url=config.webapp_url)) if config.webapp_url else None
+    panel = shop and shop.model_copy(update={"text": "Boshqaruv"})
     await bot.set_chat_menu_button(menu_button=shop or MenuButtonCommands())
     try:
-        # Sotuvchida menyu tugmasi buyruqlar ro'yxati bo'lib qoladi.
-        await bot.set_chat_menu_button(chat_id=config.owner_id, menu_button=MenuButtonCommands())
+        # Buyruqlar ro'yxati sotuvchida "/" yozilganda chiqadi.
+        await bot.set_chat_menu_button(chat_id=config.owner_id, menu_button=panel or MenuButtonCommands())
         await bot.set_my_commands(SELLER_COMMANDS, scope=BotCommandScopeChat(chat_id=config.owner_id))
     except TelegramAPIError:
         log.warning("Sotuvchi hali botga /start yozmagan. Yozgach, botni qayta ishga tushiring.")

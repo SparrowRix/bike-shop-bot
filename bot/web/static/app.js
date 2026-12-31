@@ -7,6 +7,7 @@
   let shop = null;
   let section = "bike";
   let height = load("height");
+  let panel = null; // sotuvchining boshqaruv sahifasi
   let screen = null; // orqaga qaytganda qaysi ekran ochilishi
 
   function load(key) {
@@ -60,23 +61,25 @@
     ].filter(Boolean).flatMap((tag) => [tag, " "]);
   }
 
-  async function api(path, body) {
+  async function send(path, body) {
+    const headers = { "X-Init-Data": tg?.initData || "" };
     let response;
     try {
-      response = await fetch(path, body && {
-        method: "POST", body: JSON.stringify(body),
-        headers: { "Content-Type": "application/json", "X-Init-Data": tg?.initData || "" },
-      });
+      response = await fetch(path, body ? { method: "POST", body: JSON.stringify(body),
+        headers: { ...headers, "Content-Type": "application/json" } } : { headers });
     } catch {
       throw new Error("Internet aloqasi yo'q. Qayta urinib ko'ring.");
     }
+    if (response.ok) return response;
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Xatolik yuz berdi. Birozdan keyin qayta urinib ko'ring.");
-    return data;
+    throw new Error(data.error || "Xatolik yuz berdi. Birozdan keyin qayta urinib ko'ring.");
   }
+  const api = async (path, body) => (await send(path, body)).json();
+  const apiFile = async (path) => (await send(path)).blob();
 
   function show(back, ...nodes) {
     root.querySelectorAll("video").forEach((video) => video.pause());
+    document.querySelector("dialog")?.remove(); // Telegramning orqaga tugmasi ochiq oynani ham yopadi
     screen = back;
     if (inTelegram) back ? tg.BackButton.show() : tg.BackButton.hide();
     root.replaceChildren(...nodes.filter(Boolean));
@@ -120,7 +123,8 @@
     show(null,
       el("header", { className: "head" },
         el("div", { className: "bar" }, el("img", { src: "static/logo.jpg", alt: "AKA MANA VELIK" }),
-          el("button", { type: "button", className: "ghost", onclick: () => ask(null, home) }, "Savol berish")),
+          el("button", { type: "button", className: "ghost", onclick: () => panel ? openPanel() : ask(null, home) },
+            panel ? "Boshqaruv" : "Savol berish")),
         withVideo.length > 0 && el("div", { className: "circles" }, ...withVideo.map((p) =>
           el("button", { type: "button", className: "circle", onclick: () => openFromHome(p) }, picture(p), el("span", {}, p.name))))),
       tabs, fit, list,
@@ -255,14 +259,36 @@
     try {
       shop = await api("api/catalog");
     } catch (problem) {
-      root.replaceChildren(el("div", { className: "done" }, el("h1", {}, "Do'kon ochilmadi"), el("p", {}, problem.message)),
-        footer(el("button", { type: "button", className: "main", onclick: start }, "Qayta urinish")));
+      failed(problem, start);
       return;
     }
-    home();
+    if (shop.owner) {
+      panel = sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, picture, price, openLink,
+        openShop, sections: shop.sections });
+    }
     const wanted = Number(new URLSearchParams(location.search).get("p"));
     const found = shop.products.find((p) => p.id === wanted);
     if (found) product(found);
+    else if (panel) await openPanel();
+    else home();
+  }
+  async function openPanel() {
+    try {
+      await panel.open();
+    } catch (problem) {
+      failed(problem, openPanel);
+    }
+  }
+  async function openShop() { // sotuvchi o'zgartirgan narx va qoldiq darrov ko'rinsin
+    try {
+      shop = await api("api/catalog");
+    } catch { /* oldingi katalog ko'rsatiladi */ }
+    homeScroll = 0;
+    home();
+  }
+  function failed(problem, retry) {
+    show(null, el("div", { className: "done" }, el("h1", {}, "Do'kon ochilmadi"), el("p", {}, problem.message)),
+      footer(el("button", { type: "button", className: "main", onclick: retry }, "Qayta urinish")));
   }
 
   if (inTelegram) {

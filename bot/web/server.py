@@ -2,13 +2,11 @@
 
 import logging
 import time
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import User
-from aiogram.utils.web_app import WebAppUser, safe_parse_webapp_init_data
 from aiohttp import ClientError, web
 from av import FFmpegError
 
@@ -17,25 +15,22 @@ from bot.catalog import MAX_HEIGHT, MIN_HEIGHT, SECTIONS, parse_phone
 from bot.config import Config
 from bot.db import Database
 from bot.handlers.customer import notify_order
+from bot.web import seller
+from bot.web.base import BOT, CONFIG, DB, MEDIA, fail, is_owner, read_json, row_id, telegram_user
 from bot.web.media import MediaCache, cover_second
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
-INIT_DATA_AGE = timedelta(hours=24)
 QUESTION_PAUSE = 10  # soniya
 MAX_QUESTION = 1000
 
-BOT = web.AppKey("bot", Bot)
-DB = web.AppKey("db", Database)
-CONFIG = web.AppKey("config", Config)
-MEDIA = web.AppKey("media", MediaCache)
 ASKED = web.AppKey("asked", dict)
 
 HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' https://telegram.org;"
         " style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com;"
-        " img-src 'self' data:; base-uri 'none'; form-action 'none';"
+        " img-src 'self' data: blob:; base-uri 'none'; form-action 'none';"
         " frame-ancestors https://web.telegram.org https://*.telegram.org"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -53,29 +48,6 @@ async def common(request: web.Request, handler) -> web.StreamResponse:
     response.headers.update(HEADERS)
     response.headers.setdefault("Cache-Control", "no-cache")
     return response
-
-
-def fail(status: int, text: str) -> web.Response:
-    return web.json_response({"error": text}, status=status)
-
-
-def telegram_user(request: web.Request) -> WebAppUser | None:
-    """Foydalanuvchini Telegram imzosi bo'yicha aniqlaydi, sahifa yuborgan ismga ishonmaydi."""
-    try:
-        data = safe_parse_webapp_init_data(request.app[CONFIG].bot_token, request.headers.get("X-Init-Data", ""))
-    except ValueError:
-        return None
-    if datetime.now(timezone.utc) - data.auth_date > INIT_DATA_AGE:
-        return None
-    return data.user
-
-
-async def read_json(request: web.Request) -> dict:
-    try:
-        body = await request.json()
-    except ValueError:
-        body = None
-    return body if isinstance(body, dict) else {}
 
 
 def public_product(product: dict, video: dict | None) -> dict:
@@ -104,7 +76,8 @@ async def catalog(request: web.Request) -> web.Response:
     terms = [{"label": label.split(" ", 1)[1], "text": settings.get(key, texts.SELLER_TELLS)}
              for key, label in texts.SETTINGS.items()]
     products = [public_product(p, videos.get(p["id"])) for p in db.shop_products()]
-    return web.json_response({"sections": sections, "products": products, "terms": terms})
+    return web.json_response({"sections": sections, "products": products, "terms": terms,
+                              "owner": is_owner(request)})
 
 
 async def media(request: web.Request) -> web.StreamResponse:
@@ -126,8 +99,7 @@ async def order(request: web.Request) -> web.Response:
         return fail(401, "Do'konni botdan qayta oching, keyin buyurtma bering.")
     body = await read_json(request)
     db, bot, config = request.app[DB], request.app[BOT], request.app[CONFIG]
-    product_id, height = body.get("product"), body.get("height")
-    product = db.get_product(product_id) if type(product_id) is int and 0 < product_id < 2**63 else None
+    product, height = db.get_product(row_id(body.get("product"))), body.get("height")
     if not product:
         return fail(404, "Bu mahsulot endi sotuvda yo'q.")
     name = body["name"].strip() if isinstance(body.get("name"), str) else ""
@@ -168,8 +140,7 @@ async def question(request: web.Request) -> web.Response:
     if now - asked.get(user.id, -QUESTION_PAUSE) < QUESTION_PAUSE:
         return fail(429, "Savolingiz ketdi. Keyingisini bir ozdan so'ng yuboring.")
     db, bot = request.app[DB], request.app[BOT]
-    product_id = body.get("product")
-    product = db.get_product(product_id) if type(product_id) is int and 0 < product_id < 2**63 else None
+    product = db.get_product(row_id(body.get("product")))
     sender = User(id=user.id, is_bot=False, first_name=user.first_name, last_name=user.last_name)
     username = f" (@{texts.quote(user.username)})" if user.username else ""
     about = f"\nMahsulot: {texts.quote(product['name'])}" if product else ""
@@ -199,6 +170,7 @@ def create_app(bot: Bot, db: Database, config: Config, media_folder: Path) -> we
         web.get(r"/media/{kind:video|thumb}/{product:\d{1,12}}", media),
         web.post("/api/order", order),
         web.post("/api/question", question),
+        *seller.ROUTES,
         web.static("/static", STATIC),
     ])
     return app
