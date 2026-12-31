@@ -87,8 +87,9 @@ legend { padding: 0; margin-bottom: 8px; }
 
 .head.slim { padding-bottom: 10px; }
 .tabs.even { justify-content: space-between; gap: 8px; }
-.tabs.even button { font-size: 16px; }
-.count { display: inline-block; min-width: 22px; margin-left: 6px; padding: 1px 6px; border-radius: 11px; background: var(--red); color: #fff; font-size: 13px; text-align: center; }
+.tabs.even { padding-right: 2px; }
+.tabs.even button { position: relative; font-size: 15px; }
+.count { position: absolute; top: 0; right: -10px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--red); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
 .panel { padding: 0 16px; }
 .panel h2 { margin: 24px 0 4px; font-size: 19px; }
 .panel .f { margin-top: 10px; }
@@ -117,3 +118,11 @@ legend { padding: 0; margin-bottom: 8px; }
 .sheet button { display: block; width: 100%; margin-top: 12px; }
 .plain { min-height: 48px; font-weight: 600; }
 .toast { position: fixed; z-index: 5; left: 16px; right: 16px; bottom: calc(100px + env(safe-area-inset-bottom)); max-width: 528px; margin: 0 auto; padding: 14px 16px; border-radius: 14px; background: #000; color: #fff; font-weight: 500; }
+.ways.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 6px; }
+.ways.three button { min-height: 48px; }
+.stat { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.stat strong { display: block; overflow-wrap: anywhere; }
+.stat small { color: var(--grey); font-size: 14px; }
+.stat b { font-size: 30px; font-weight: 900; font-style: italic; color: var(--red); }
+.stat span { flex: none; font-weight: 700; }
+.stat + .hint { margin-top: 10px; }

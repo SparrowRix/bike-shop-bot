@@ -68,8 +68,23 @@ async def index(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(STATIC / "index.html")
 
 
+def count_visit(request: web.Request, product_id: int | None = None) -> None:
+    user = telegram_user(request)
+    if user and user.id != request.app[CONFIG].owner_id:
+        request.app[DB].add_visit(user.id, product_id)
+
+
+async def view(request: web.Request) -> web.Response:
+    """Mini appda mahsulot sahifasi ochildi: faqat hisobot uchun."""
+    product = request.app[DB].get_product(row_id((await read_json(request)).get("product")))
+    if product:
+        count_visit(request, product["id"])
+    return web.json_response({"ok": True})
+
+
 async def catalog(request: web.Request) -> web.Response:
     db = request.app[DB]
+    count_visit(request)
     videos = db.product_videos()
     settings = db.get_settings()
     sections = {key: label.split(" ", 1)[1] for key, label in SECTIONS.items()}
@@ -168,6 +183,7 @@ def create_app(bot: Bot, db: Database, config: Config, media_folder: Path) -> we
         web.get("/", index),
         web.get("/api/catalog", catalog),
         web.get(r"/media/{kind:video|thumb}/{product:\d{1,12}}", media),
+        web.post("/api/view", view),
         web.post("/api/order", order),
         web.post("/api/question", question),
         *seller.ROUTES,

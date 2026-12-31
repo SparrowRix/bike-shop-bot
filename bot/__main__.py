@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 from bot.app import create_bot, create_dispatcher, set_commands
+from bot.backup import run_backups
 from bot.config import load_config
 from bot.db import Database
 from bot.gemini import Gemini
@@ -15,12 +16,13 @@ async def main() -> None:
     db = Database(config.db_path)
     bot = create_bot(config)
     dp = create_dispatcher(config, db)
-    worker = web = None
+    web = None
+    tasks = [asyncio.create_task(run_backups(bot, db, config))]
     try:
         await set_commands(bot, config)
         if config.gemini_api_key:
             gemini = Gemini(config.gemini_api_key, config.gemini_model)
-            worker = asyncio.create_task(VideoWorker(bot, db, config, gemini).run())
+            tasks.append(asyncio.create_task(VideoWorker(bot, db, config, gemini).run()))
         else:
             logging.warning("GEMINI_API_KEY kiritilmagan: video tahlili o'chiq, ma'lumot qo'lda kiritiladi")
         if config.webapp_url:
@@ -29,9 +31,9 @@ async def main() -> None:
     finally:
         if web:
             await web.cleanup()
-        if worker:
-            worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await bot.session.close()
         db.close()
 

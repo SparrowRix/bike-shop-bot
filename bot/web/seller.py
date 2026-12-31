@@ -17,6 +17,7 @@ from bot.web.media import cover_second
 
 log = logging.getLogger(__name__)
 MAX_SETTING = 500
+STAT_DAYS = ("7", "14", "30")
 CLOSED = "Bu buyurtma holati allaqachon o'zgargan."
 NO_STOCK = "Qoldiq 0. Avval mahsulot qoldig'ini yangilang."
 GONE = "Bu mahsulot o'chirilgan."
@@ -110,6 +111,14 @@ def done(request: web.Request, note: str) -> web.Response:
 @owner_only
 async def overview(request: web.Request) -> web.Response:
     return web.json_response(state(request.app[DB]))
+
+
+@owner_only
+async def stats(request: web.Request) -> web.Response:
+    days = request.query.get("days")
+    if days not in STAT_DAYS:
+        return fail(400, "Davrni tanlang.")
+    return web.json_response(request.app[DB].stats(int(days), request.app[CONFIG].owner_id))
 
 
 @owner_only
@@ -254,6 +263,7 @@ async def setting_save(request: web.Request) -> web.Response:
 
 ROUTES = [
     web.get("/api/seller", overview),
+    web.get("/api/seller/stats", stats),
     web.post("/api/seller/order", order_action),
     web.post("/api/seller/product", product_action),
     web.post("/api/seller/product/save", product_save),

@@ -24,6 +24,7 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 | `/mahsulotlar` | Katalog, tuzatish, «Sotildi» |
 | `/buyurtmalar` | Ochiq buyurtmalar: tasdiqlash, rad etish, olib ketildi, kelishuvni bekor qilish |
 | `/sozlamalar` | Yetkazish, kafolat, bo'lib to'lash, ish vaqti, manzil, lokatsiya, kanal |
+| `/zaxira` | Bazaning zaxira nusxasini hozir olish |
 | `/xaridor` | Botni xaridor ko'zi bilan ko'rish |
 | `/bekor` | Boshlangan ishni to'xtatish |
 
@@ -90,6 +91,22 @@ docker compose up -d
 ```
 
 O'tgandan keyin 10 daqiqa davomida Telegram bulutiga qaytib bo'lmaydi. Yuklangan videolar 1-2 kunda o'chiriladi.
+
+## Hisobot
+
+Boshqaruvdagi "Hisobot" bo'limi oxirgi 7, 14 yoki 30 kunda kirganlar, raqam qoldirganlar va sotib olganlar sonini ko'rsatadi. Bir odam bir marta hisoblanadi, sotuvchining o'z sinovlari qo'shilmaydi.
+
+## Zaxira nusxa
+
+Bot har kecha soat 3 dan keyin (Toshkent vaqti) bazaning nusxasini sotuvchining shaxsiy chatiga yuboradi, oxirgi 7 tasi `/data/backups` da ham turadi. Hozir olish uchun: `/zaxira`. Nusxada xaridorlar telefoni bor. Videolar nusxaga kirmaydi, ular Telegramda saqlanadi.
+
+Tiklash (hozirgi baza yonida `.old` nomi bilan qoladi):
+
+```sh
+docker compose stop bot
+docker compose run --rm -T bot python -m bot.restore < shop-2026-12-31.db
+docker compose up -d
+```
 
 ## Testlar
 

@@ -16,6 +16,16 @@ from bot.handlers.common import replace_buttons
 
 log = logging.getLogger(__name__)
 router = Router(name="customer")
+
+
+async def count_visit(handler, event: Message | CallbackQuery, data: dict):
+    if event.from_user and event.from_user.id != data["config"].owner_id:
+        data["db"].add_visit(event.from_user.id)
+    return await handler(event, data)
+
+
+router.message.middleware(count_visit)
+router.callback_query.middleware(count_visit)
 PAGE = 5
 
 
@@ -43,6 +53,8 @@ async def start_from_channel(
         await message.answer("Bu mahsulot endi sotuvda yo'q. Boshqasini tanlang:",
                              reply_markup=kb.home(config.webapp_url))
         return
+    if message.from_user.id != config.owner_id:
+        db.add_visit(message.from_user.id, product["id"])
     await message.answer(texts.product_card(product), reply_markup=kb.pick(product, 0, config.webapp_url))
     await message.answer("Savolingiz bo'lsa, shu yerga yozing.", reply_markup=kb.after_results(None))
 

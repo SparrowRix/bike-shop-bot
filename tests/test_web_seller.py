@@ -49,14 +49,17 @@ async def test_only_owner_gets_in(shop, client, db, add, add_order, add_draft):
     calls = [("order", {"id": order, "action": "confirm"}), ("product", {"id": product, "action": "hide"}),
              ("product/save", {"id": product, "values": {"price": "1 mln"}}),
              ("draft", {"id": draft, "action": "cancel"}), ("setting", {"key": "delivery", "value": "x"})]
-    before = list(db.conn.iterdump())
+    def dump():
+        return [line for line in db.conn.iterdump() if '"visits"' not in line]
+    before = dump()
     for headers in ({}, signed(ALI), signed(OWNER, token="999:boshqa"), signed(OWNER, age=90_000)):
         for path, body in calls:
             assert (await shop.post(f"/api/seller/{path}", json=body, headers=headers)).status == 403
         assert (await shop.get("/api/seller", headers=headers)).status == 403
+        assert (await shop.get("/api/seller/stats?days=7", headers=headers)).status == 403
         assert (await shop.get(f"/api/seller/draft/{draft}/cover", headers=headers)).status == 403
         assert (await (await shop.get("/api/catalog", headers=headers)).json())["owner"] is False
-    assert list(db.conn.iterdump()) == before and not client.session.calls
+    assert dump() == before and not client.session.calls
     assert (await (await shop.get("/api/catalog", headers=signed(OWNER))).json())["owner"] is True
 
 

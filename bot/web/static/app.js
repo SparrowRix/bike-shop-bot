@@ -164,7 +164,12 @@
     disc.append(ring, play);
     return disc;
   }
+  const seen = new Set();
   function product(p) {
+    if (inTelegram && !panel && !seen.has(p.id)) {
+      seen.add(p.id);
+      api("api/view", { product: p.id }).catch(() => {}); // hisobot xaridorga xalaqit bermasin
+    }
     const own = p.section === "bike" && !p.height && !fitOf(p) ? "Mos bo'yini " + TELLS : null;
     const specs = [
       ["Turi", p.type || TELLS], ["O'lchami", p.size], ["Mos bo'y", p.height && `${p.height[0]}-${p.height[1]} sm`],

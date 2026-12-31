@@ -1,8 +1,11 @@
 import json
 import sqlite3
 import time
-from datetime import datetime, timezone
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+TASHKENT = timezone(timedelta(hours=5))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS products (
@@ -63,6 +66,18 @@ CREATE TABLE IF NOT EXISTS drafts (
     data TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'new'
 );
+CREATE TABLE IF NOT EXISTS visits (
+    day TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (day, user_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS views (
+    day TEXT NOT NULL,
+    product_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (day, product_id, user_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS direct_sales (created_at TEXT NOT NULL, product_id INTEGER NOT NULL);
 """
 
 PRODUCT_COLUMNS = (
@@ -75,10 +90,23 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _today() -> str:
+    return datetime.now(TASHKENT).date().isoformat()
+
+
+def check_copy(path: Path) -> tuple[int, int]:
+    """Nusxa butunligini tekshirib, mahsulot va buyurtmalar sonini qaytaradi."""
+    with closing(sqlite3.connect(path)) as conn:
+        if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise sqlite3.DatabaseError("nusxa buzilgan")
+        return tuple(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("products", "orders"))
+
+
 class Database:
     def __init__(self, path: str):
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
         self.conn = sqlite3.connect(path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
@@ -185,7 +213,46 @@ class Database:
                 "UPDATE products SET stock = stock - 1 WHERE id = ? AND active = 1 AND stock > 0",
                 (product_id,),
             )
+            if cursor.rowcount == 1:
+                self.conn.execute("INSERT INTO direct_sales VALUES (?, ?)", (_now(), product_id))
         return cursor.rowcount == 1
+
+    # --- hisobot ---
+
+    def add_visit(self, user_id: int, product_id: int | None = None) -> None:
+        """Bir odam bir kunda bir marta hisoblanadi."""
+        with self.conn:
+            self.conn.execute("INSERT OR IGNORE INTO visits VALUES (?, ?)", (_today(), user_id))
+            if product_id:
+                self.conn.execute("INSERT OR IGNORE INTO views VALUES (?, ?, ?)", (_today(), product_id, user_id))
+
+    def stats(self, days: int, owner_id: int) -> dict:
+        """Oxirgi kunlar hisobi. Sotuvchining o'z sinovlari qo'shilmaydi."""
+        first = datetime.now(TASHKENT).date() - timedelta(days=days - 1)
+        start = datetime.combine(first, datetime.min.time(), TASHKENT).astimezone(timezone.utc).isoformat()
+        args = {"day": first.isoformat(), "start": start, "owner": owner_id}
+        totals = self._one(
+            "SELECT count(DISTINCT user_id) AS contacts, count(*) AS orders,"
+            " count(DISTINCT CASE WHEN status = 'sold' THEN user_id END) AS buyers,"
+            " count(CASE WHEN status = 'sold' THEN 1 END) AS sold"
+            " FROM orders WHERE created_at >= :start AND user_id != :owner", args)
+        visitors = self._one(
+            "SELECT count(DISTINCT user_id) AS visitors FROM visits WHERE day >= :day AND user_id != :owner", args)
+        direct = self._one("SELECT count(*) AS direct FROM direct_sales WHERE created_at >= :start", args)
+        since = self._one("SELECT min(day) AS since FROM visits")
+        top = self._all(
+            "SELECT p.name, (SELECT count(DISTINCT user_id) FROM views"
+            "  WHERE product_id = p.id AND day >= :day AND user_id != :owner) AS views,"
+            " (SELECT count(*) FROM orders"
+            "  WHERE product_id = p.id AND created_at >= :start AND user_id != :owner) AS orders"
+            " FROM products p WHERE views > 0 OR orders > 0 ORDER BY views DESC, orders DESC, p.id DESC LIMIT 10", args)
+        return totals | visitors | direct | since | {"top": top}
+
+    def backup(self, path: Path) -> tuple[int, int]:
+        """Bot ishlab turganida ham butun nusxa oladi. Alohida ulanish: boshqa oqimdan chaqiriladi."""
+        with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(path)) as target:
+            source.backup(target)
+        return check_copy(path)
 
     # --- buyurtmalar ---
 

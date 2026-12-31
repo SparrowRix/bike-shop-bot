@@ -1,5 +1,6 @@
 import logging
 import re
+from datetime import datetime
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
@@ -19,9 +20,10 @@ from aiogram.types import (
 
 from bot import deals, texts
 from bot import keyboards as kb
+from bot.backup import send_backup
 from bot.catalog import FIELDS, LABELS, PROMPTS, REQUIRED, SECTIONS, empty_field, parse_field
 from bot.config import Config
-from bot.db import Database
+from bot.db import TASHKENT, Database
 from bot.handlers.common import remove_message, replace_buttons
 from bot.publish import channel_problem, publish_notice, publish_video
 
@@ -35,6 +37,7 @@ HELP = (
     "/mahsulotlar - katalog, qoldiq, «Sotildi»\n"
     "/buyurtmalar - ochiq buyurtmalar\n"
     "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti, manzil, lokatsiya, kanal\n"
+    "/zaxira - bazaning zaxira nusxasini hozir olish (har kecha o'zi ham keladi)\n"
     "/xaridor - botni xaridor ko'zi bilan ko'rish\n"
     "/bekor - boshlangan ishni to'xtatish\n\n"
     "🎬 Mahsulot videosini shu yerga yuboring: ma'lumotini o'zim ajrataman, siz tasdiqlaysiz."
@@ -636,6 +639,11 @@ async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Datab
     result = f"Buyurtma #{order['id']} rad etildi, " + (
         "xaridorga xabar berildi." if reached else "lekin xaridorga xabar yetib bormadi.")
     await call.message.answer(result)
+
+
+@router.message(Command("zaxira"))
+async def backup_now(message: Message, bot: Bot, db: Database, config: Config) -> None:
+    await send_backup(bot, db, config, datetime.now(TASHKENT))
 
 
 # --- sozlamalar ---

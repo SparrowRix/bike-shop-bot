@@ -1,6 +1,6 @@
 // Sotuvchi sahifalari. Umumiy yordamchilar app.js dan keladi, huquqni har so'rovda server tekshiradi.
 function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, picture, price, openLink, openShop, sections }) {
-  const TABS = { orders: "Buyurtmalar", products: "Mahsulotlar", terms: "Shartlar" };
+  const TABS = { orders: "Buyurtma", products: "Mahsulot", stats: "Hisobot", terms: "Shartlar" };
   let state = null;
   let tab = "orders";
   let scroll = 0;
@@ -55,7 +55,7 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
       el("header", { className: "head slim" }, el("div", { className: "bar" },
         el("img", { src: "static/logo.jpg", alt: "AKA MANA VELIK" }),
         el("button", { type: "button", className: "ghost", onclick: leave }, "Do'konni ko'rish"))),
-      tabs, el("div", { className: "panel" }, ...{ orders, products, terms }[tab]()));
+      tabs, el("div", { className: "panel" }, ...{ orders, products, stats, terms }[tab]()));
     atHome = true;
     scrollTo(0, scroll);
   }
@@ -250,6 +250,44 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
         el("button", { type: "button", className: "link", onclick: (e) => cancel(e.currentTarget) }, "Kartani bekor qilish"),
       ].filter(Boolean), "Tasdiqlash", async () =>
         finish(await api("api/seller/draft", { id: draft.id, action: "save", values: changed() }))));
+  }
+
+  // --- hisobot ---
+  let days = "14";
+  function stats() {
+    const box = el("div", { ariaLive: "polite" });
+    const load = async () => {
+      const asked = days;
+      try {
+        const data = await api(`api/seller/stats?days=${asked}`);
+        if (asked === days) box.replaceChildren(...report(data));
+      } catch (problem) {
+        box.replaceChildren(el("p", { className: "warn" }, problem.message));
+      }
+    };
+    const ways = el("div", { className: "ways three" }, ...["7", "14", "30"].map((value) =>
+      el("button", { type: "button", ariaPressed: String(value === days), onclick: (e) => {
+        days = value;
+        ways.querySelectorAll("button").forEach((b) => { b.ariaPressed = String(b === e.currentTarget); });
+        load();
+      } }, `${value} kun`)));
+    load();
+    return [el("h2", {}, "Oxirgi kunlar"), ways, box];
+  }
+  function report(data) {
+    const line = (label, value, note) => el("div", { className: "stat" },
+      el("div", {}, el("strong", {}, label), note && el("small", {}, note)), el("b", {}, String(value)));
+    const day = data.since && data.since.split("-").reverse().join(".");
+    return [
+      line("Kirgan odamlar", data.visitors, "Botga yozgan yoki mini appni ochgan"),
+      line("Raqam qoldirganlar", data.contacts, `${data.orders} ta buyurtma`),
+      line("Sotib olganlar", data.buyers, `${data.sold} ta buyurtma sotilgan`),
+      line("Buyurtmasiz sotilgan", data.direct, "«Sotildi» tugmasi bilan, dona"),
+      el("p", { className: "hint" }, `${day ? `Kirganlar hisobi ${day} dan boshlangan. ` : "Hali hech kim kirmagan. "}O'z sinovlaringiz qo'shilmaydi.`),
+      data.top.length > 0 && el("h2", {}, "Ko'p ko'rilgan mahsulotlar"),
+      ...data.top.map((p) => el("div", { className: "stat" }, el("div", {}, el("strong", {}, p.name),
+        el("small", {}, `${p.orders} ta buyurtma`)), el("span", {}, `${p.views} kishi`))),
+    ].filter(Boolean);
   }
 
   // --- shartlar ---
