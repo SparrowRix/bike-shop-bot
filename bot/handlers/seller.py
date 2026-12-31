@@ -2,8 +2,9 @@ import logging
 import re
 from datetime import datetime
 
-from aiogram import Bot, F, Router
+from aiogram import Bot, F, Router, flags
 from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.dispatcher.flags import get_flag
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -18,7 +19,7 @@ from aiogram.types import (
     ReplyKeyboardRemove,
 )
 
-from bot import deals, texts
+from bot import deals, staff, texts
 from bot import keyboards as kb
 from bot.backup import send_backup
 from bot.catalog import FIELDS, LABELS, PROMPTS, REQUIRED, SECTIONS, empty_field, parse_field
@@ -30,19 +31,6 @@ from bot.publish import channel_problem, publish_notice, publish_video
 log = logging.getLogger(__name__)
 router = Router(name="seller")
 PAGE = 10
-
-HELP = (
-    "<b>Sotuvchi bo'limi</b>\n"
-    "/qoshish - mahsulot qo'shish\n"
-    "/mahsulotlar - katalog, qoldiq, «Sotildi»\n"
-    "/buyurtmalar - ochiq buyurtmalar\n"
-    "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti, manzil, lokatsiya, kanal\n"
-    "/zaxira - bazaning zaxira nusxasini hozir olish (har kecha o'zi ham keladi)\n"
-    "/xaridor - botni xaridor ko'zi bilan ko'rish\n"
-    "/bekor - boshlangan ishni to'xtatish\n\n"
-    "🎬 Mahsulot videosini shu yerga yuboring: ma'lumotini o'zim ajrataman, siz tasdiqlaysiz."
-    " /sozlamalar da kanal ulangan bo'lsa, video tasdiqdan keyin kanalga ham chiqadi."
-)
 
 
 class Draft(StatesGroup):
@@ -59,25 +47,42 @@ class Setting(StatesGroup):
 SETTING_KEYS = {*texts.SETTINGS, texts.LOCATION, texts.CHANNEL}
 
 
-class IsOwner(BaseFilter):
-    async def __call__(self, event: Message | CallbackQuery, config: Config) -> bool:
-        return event.from_user is not None and event.from_user.id == config.owner_id
+class IsSeller(BaseFilter):
+    async def __call__(self, event: Message | CallbackQuery, config: Config, db: Database) -> bool | dict:
+        rights = staff.rights_of(db, config, event.from_user.id) if event.from_user else None
+        return False if rights is None else {"rights": rights}
 
 
-router.message.filter(IsOwner())
-router.callback_query.filter(IsOwner())
+async def check_right(handler, event: Message | CallbackQuery, data: dict):
+    """Har bir amalda @flags.right turadi. Belgisi yo'q amal hech kimga ochilmaydi."""
+    right = get_flag(data, "right")
+    if right == "any" or right in data["rights"]:
+        return await handler(event, data)
+    await data["state"].clear()
+    if isinstance(event, CallbackQuery):
+        await event.answer(staff.DENIED, show_alert=True)
+    else:
+        await event.answer(staff.DENIED)
+
+
+router.message.filter(IsSeller())
+router.callback_query.filter(IsSeller())
+router.message.middleware(check_right)
+router.callback_query.middleware(check_right)
 
 
 class RelayTarget(BaseFilter):
     async def __call__(self, message: Message, db: Database) -> bool | dict:
         if not message.reply_to_message:
             return False
-        user_id = db.relay_user(message.reply_to_message.message_id)
-        return {"target_user": user_id} if user_id else False
+        relay = db.get_relay(message.chat.id, message.reply_to_message.message_id)
+        return {"relay": relay} if relay else False
 
 
 @router.message(RelayTarget())
-async def answer_customer(message: Message, target_user: int, bot: Bot) -> None:
+@flags.right("orders")
+async def answer_customer(message: Message, relay: dict, bot: Bot, db: Database, config: Config) -> None:
+    target_user = relay["user_id"]
     try:
         await bot.send_message(target_user, "💬 Sotuvchidan javob:")
         await bot.copy_message(target_user, message.chat.id, message.message_id)
@@ -85,17 +90,25 @@ async def answer_customer(message: Message, target_user: int, bot: Bot) -> None:
         await message.reply("Javob yetib bormadi. Xaridor botni to'xtatgan bo'lishi mumkin.")
         return
     await message.reply("Javob xaridorga yuborildi.")
+    if relay["topic"]:
+        said = f": {texts.quote(message.text[:300])}" if message.text else "."
+        await staff.tell_others(bot, db, config, relay["topic"], message.from_user.id,
+                                f"💬 {texts.quote(staff.person(message.from_user))} xaridorga javob berdi{said}")
 
 
 @router.message(CommandStart())
-async def start(message: Message, command: CommandObject, state: FSMContext, config: Config) -> None:
+@flags.right("any")
+async def start(
+    message: Message, command: CommandObject, state: FSMContext, config: Config, rights: set[str]
+) -> None:
     if command.args:
         raise SkipHandler  # kanal postidagi tugma: mahsulotni xaridor ko'rinishida ochadi
     await state.clear()
-    await message.answer(HELP, reply_markup=kb.seller_app(config.webapp_url))
+    await message.answer(staff.help_text(rights), reply_markup=kb.seller_app(config.webapp_url))
 
 
 @router.message(Command("bekor"))
+@flags.right("any")
 async def cancel(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer("Bekor qilindi.", reply_markup=ReplyKeyboardRemove())
@@ -104,6 +117,7 @@ async def cancel(message: Message, state: FSMContext) -> None:
 # --- mahsulot qo'shish va tuzatish ---
 
 @router.message(Command("qoshish"))
+@flags.right("products")
 async def add(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer("Qaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
@@ -136,6 +150,7 @@ def store_video(message: Message, link: str | None, db: Database, config: Config
         file_id=file.file_id, unique_id=file.file_unique_id, mime_type=getattr(file, "mime_type", None) or "video/mp4",
         video_url=link, caption=message.caption, queued=queued, source_chat_id=video_source(message),
         kind="video" if message.video else "video_note" if message.video_note else "document",
+        added_by=message.from_user.id if message.from_user else None,
     )
     if video_id is None:
         return None, "Bu video allaqachon navbatda."
@@ -147,6 +162,7 @@ def store_video(message: Message, link: str | None, db: Database, config: Config
 
 
 @router.message(StateFilter(None, Draft), IS_VIDEO)
+@flags.right("products")
 async def add_from_video(message: Message, state: FSMContext, db: Database, config: Config) -> None:
     busy = await state.get_state() is not None
     if busy and not config.gemini_api_key:
@@ -167,6 +183,7 @@ async def add_from_video(message: Message, state: FSMContext, db: Database, conf
 
 
 @router.callback_query(kb.ManualCb.filter())
+@flags.right("products")
 async def manual_entry(call: CallbackQuery, callback_data: kb.ManualCb, state: FSMContext, db: Database) -> None:
     video = db.get_video(callback_data.video)
     if not video:
@@ -247,6 +264,7 @@ async def channel_rights_changed(event: ChatMemberUpdated, bot: Bot, db: Databas
 # --- videodan olingan kartalar ---
 
 @router.callback_query(kb.VideoDraftCb.filter())
+@flags.right("products")
 async def video_draft(
     call: CallbackQuery, callback_data: kb.VideoDraftCb, state: FSMContext, db: Database, bot: Bot
 ) -> None:
@@ -286,6 +304,7 @@ async def video_draft(
 
 
 @router.callback_query(kb.PublishCb.filter())
+@flags.right("products")
 async def publish_again(call: CallbackQuery, callback_data: kb.PublishCb, db: Database, bot: Bot) -> None:
     await call.answer()
     await replace_buttons(call)
@@ -302,6 +321,7 @@ def saved_text(db: Database, product_id: int) -> str:
 
 
 @router.callback_query(StateFilter(None), kb.NewCb.filter(F.section.in_(SECTIONS)))
+@flags.right("products")
 async def new_section(call: CallbackQuery, callback_data: kb.NewCb, state: FSMContext, db: Database) -> None:
     await call.answer()
     section = callback_data.section
@@ -357,6 +377,7 @@ async def store_field(message: Message, state: FSMContext, db: Database, values:
 
 
 @router.message(Draft.field, ~F.text.startswith("/"))
+@flags.right("products")
 async def field_text(message: Message, state: FSMContext, db: Database) -> None:
     data = await state.get_data()
     try:
@@ -368,6 +389,7 @@ async def field_text(message: Message, state: FSMContext, db: Database) -> None:
 
 
 @router.callback_query(Draft.field, kb.ValueCb.filter())
+@flags.right("products")
 async def field_button(call: CallbackQuery, callback_data: kb.ValueCb, state: FSMContext, db: Database) -> None:
     data = await state.get_data()
     try:
@@ -382,6 +404,7 @@ async def field_button(call: CallbackQuery, callback_data: kb.ValueCb, state: FS
 
 
 @router.callback_query(Draft.field, kb.SkipCb.filter())
+@flags.right("products")
 async def field_skip(call: CallbackQuery, callback_data: kb.SkipCb, state: FSMContext, db: Database) -> None:
     field = (await state.get_data())["field"]
     if callback_data.field != field or field in REQUIRED:
@@ -392,12 +415,14 @@ async def field_skip(call: CallbackQuery, callback_data: kb.SkipCb, state: FSMCo
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "edit"))
+@flags.right("products")
 async def review_edit(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     await choose_field(call.message, state)
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "back"))
+@flags.right("products")
 async def review_back(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     if not (await state.get_data())["changes"]:
@@ -406,6 +431,7 @@ async def review_back(call: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(Draft.review, kb.EditCb.filter(F.field.in_(LABELS)))
+@flags.right("products")
 async def edit_field(call: CallbackQuery, callback_data: kb.EditCb, state: FSMContext) -> None:
     section = (await state.get_data())["draft"]["section"]
     if callback_data.field not in FIELDS[section]:
@@ -417,6 +443,7 @@ async def edit_field(call: CallbackQuery, callback_data: kb.EditCb, state: FSMCo
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "save"))
+@flags.right("products")
 async def review_save(call: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
     data = await state.get_data()
     draft, product_id = data["draft"], data["product"]
@@ -456,6 +483,7 @@ async def review_save(call: CallbackQuery, state: FSMContext, db: Database, bot:
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "cancel"))
+@flags.right("products")
 async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
     data = await state.get_data()
     video_draft_id = data.get("video_draft")
@@ -469,6 +497,7 @@ async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database, bo
 
 
 @router.message(Draft.review, ~F.text.startswith("/"))
+@flags.right("products")
 async def review_needs_button(message: Message) -> None:
     await message.answer("Yuqoridagi tugmalardan foydalaning yoki /bekor ni bosing.")
 
@@ -482,6 +511,7 @@ def product_page(db: Database, offset: int):
 
 
 @router.message(Command("mahsulotlar"))
+@flags.right("products")
 async def products(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
     found, markup = product_page(db, 0)
@@ -492,6 +522,7 @@ async def products(message: Message, state: FSMContext, db: Database) -> None:
 
 
 @router.callback_query(kb.ListCb.filter())
+@flags.right("products")
 async def products_page(call: CallbackQuery, callback_data: kb.ListCb, db: Database) -> None:
     await call.answer()
     _, markup = product_page(db, callback_data.offset)
@@ -499,7 +530,10 @@ async def products_page(call: CallbackQuery, callback_data: kb.ListCb, db: Datab
 
 
 @router.callback_query(kb.ProductCb.filter())
-async def product_action(call: CallbackQuery, callback_data: kb.ProductCb, state: FSMContext, db: Database) -> None:
+@flags.right("products")
+async def product_action(
+    call: CallbackQuery, callback_data: kb.ProductCb, state: FSMContext, db: Database, rights: set[str]
+) -> None:
     product = db.get_product(callback_data.id)
     if not product:
         await call.answer("Bu mahsulot o'chirilgan.", show_alert=True)
@@ -508,7 +542,7 @@ async def product_action(call: CallbackQuery, callback_data: kb.ProductCb, state
     message = call.message
     orders = db.open_orders(product["id"])
 
-    if action == "sold" and product["stock"] and orders:
+    if action == "sold" and product["stock"] and orders and "orders" in rights:
         await call.answer()
         await message.answer("Bu mahsulotga ochiq buyurtma bor. Kimga sotildi?",
                              reply_markup=kb.choose_buyer(product["id"], orders))
@@ -518,7 +552,7 @@ async def product_action(call: CallbackQuery, callback_data: kb.ProductCb, state
             return
         await call.answer("Sotildi")
         await replace_buttons(call)
-        await message.answer(sold_text(db, product["id"]))
+        await message.answer(sold_text(db, product["id"], "orders" in rights))
     elif action == "edit":
         await call.answer()
         await state.set_data({"draft": product, "changes": {}, "product": product["id"], "queue": []})
@@ -537,14 +571,14 @@ async def product_action(call: CallbackQuery, callback_data: kb.ProductCb, state
         await message.answer(texts.review_card(product), reply_markup=kb.product_actions(product))
 
 
-def sold_text(db: Database, product_id: int) -> str:
+def sold_text(db: Database, product_id: int, show_orders: bool = True) -> str:
     product = db.get_product(product_id)
     if not product:
         return "✅ Sotildi."
     text = f"✅ Sotildi: {texts.quote(product['name'])}. Qoldiq: {product['stock']} dona."
     if product["stock"] == 0:
         text += "\nBot endi oldindan buyurtma oladi."
-    waiting = db.open_orders(product_id)
+    waiting = db.open_orders(product_id) if show_orders else []
     if waiting:
         listed = "\n".join(texts.order_line(o) for o in waiting[:10])
         text += f"\n\nYana {len(waiting)} ta ochiq buyurtma qoldi (/buyurtmalar):\n{listed}"
@@ -554,6 +588,7 @@ def sold_text(db: Database, product_id: int) -> str:
 # --- buyurtmalar ---
 
 @router.message(Command("buyurtmalar"))
+@flags.right("orders")
 async def orders_list(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
     orders = db.open_orders()
@@ -562,7 +597,7 @@ async def orders_list(message: Message, state: FSMContext, db: Database) -> None
         return
     for order in orders[:PAGE]:
         sent = await message.answer(texts.order_card(order), reply_markup=kb.order_actions(order))
-        db.add_relay(sent.message_id, order["user_id"])
+        db.add_relay(sent.chat.id, sent.message_id, order["user_id"], f"o{order['id']}")
     if len(orders) > PAGE:
         await message.answer(f"Yana {len(orders) - PAGE} ta bor. Bularni yopsangiz, qolganlari ko'rinadi.")
 
@@ -574,7 +609,10 @@ ORDER_ERRORS = {
 
 
 @router.callback_query(kb.OrderCb.filter(F.action == "confirm"))
-async def order_confirm(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
+@flags.right("orders")
+async def order_confirm(
+    call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot, config: Config
+) -> None:
     result = db.confirm_order(callback_data.id)
     if result != "ok":
         await call.answer(ORDER_ERRORS[result], show_alert=True)
@@ -591,10 +629,14 @@ async def order_confirm(call: CallbackQuery, callback_data: kb.OrderCb, db: Data
         text += ("\n⚠️ Lokatsiya kiritilmagan, xaridorga yuborilmadi. Uni /sozlamalar da belgilang,"
                  " bu xaridorga esa buyurtma xabariga reply qilib yuboring.")
     await call.message.answer(text)
+    await staff.order_changed(bot, db, config, order, "confirm", call.from_user, in_bot=True)
 
 
 @router.callback_query(kb.OrderCb.filter(F.action == "sold"))
-async def order_sold(call: CallbackQuery, callback_data: kb.OrderCb, db: Database) -> None:
+@flags.right("orders")
+async def order_sold(
+    call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot, config: Config
+) -> None:
     result = db.sell_order(callback_data.id)
     if result != "ok":
         await call.answer(ORDER_ERRORS[result], show_alert=True)
@@ -606,10 +648,14 @@ async def order_sold(call: CallbackQuery, callback_data: kb.OrderCb, db: Databas
         f"Buyurtma {texts.order_line(order)}\n{sold_text(db, order['product_id'])}",
         reply_markup=kb.order_actions(order),
     )
+    await staff.order_changed(bot, db, config, order, "sold", call.from_user, in_bot=True)
 
 
 @router.callback_query(kb.OrderCb.filter(F.action == "undo"))
-async def order_undo(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
+@flags.right("orders")
+async def order_undo(
+    call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot, config: Config
+) -> None:
     previous = db.cancel_deal(callback_data.id)
     if not previous:
         await call.answer(ORDER_ERRORS["closed"], show_alert=True)
@@ -625,10 +671,14 @@ async def order_undo(call: CallbackQuery, callback_data: kb.OrderCb, db: Databas
         reached = await deals.tell_cancelled(bot, order)
         text += "\nXaridorga xabar berildi." if reached else "\n⚠️ Xaridorga xabar yetib bormadi."
     await call.message.answer(text)
+    await staff.order_changed(bot, db, config, order, "undo", call.from_user, in_bot=True)
 
 
 @router.callback_query(kb.OrderCb.filter(F.action == "reject"))
-async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot) -> None:
+@flags.right("orders")
+async def order_reject(
+    call: CallbackQuery, callback_data: kb.OrderCb, db: Database, bot: Bot, config: Config
+) -> None:
     if not db.reject_order(callback_data.id):
         await call.answer(ORDER_ERRORS["closed"], show_alert=True)
         return
@@ -639,16 +689,24 @@ async def order_reject(call: CallbackQuery, callback_data: kb.OrderCb, db: Datab
     result = f"Buyurtma #{order['id']} rad etildi, " + (
         "xaridorga xabar berildi." if reached else "lekin xaridorga xabar yetib bormadi.")
     await call.message.answer(result)
+    await staff.order_changed(bot, db, config, order, "reject", call.from_user, in_bot=True)
 
 
 @router.message(Command("zaxira"))
+@flags.right("backup")
 async def backup_now(message: Message, bot: Bot, db: Database, config: Config) -> None:
-    await send_backup(bot, db, config, datetime.now(TASHKENT))
+    await send_backup(bot, db, config, datetime.now(TASHKENT), message.chat.id)
+    if message.from_user.id != config.owner_id:
+        try:
+            await bot.send_message(config.owner_id, f"🗄 {texts.quote(message.from_user.full_name)} zaxira nusxa oldi.")
+        except TelegramAPIError:
+            log.warning("Zaxira nusxa olingani haqida egasiga xabar bormadi")
 
 
 # --- sozlamalar ---
 
 @router.message(Command("sozlamalar"))
+@flags.right("settings")
 async def settings(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
     await message.answer(
@@ -665,6 +723,7 @@ def settings_text(db: Database) -> str:
 
 
 @router.callback_query(kb.SettingCb.filter(F.key == texts.CHANNEL))
+@flags.right("settings")
 async def channel_choose(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     await state.set_state(Setting.channel)
@@ -676,6 +735,7 @@ async def channel_choose(call: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.message(Setting.channel, ~F.text.startswith("/"))
+@flags.right("settings")
 async def channel_save(message: Message, state: FSMContext, db: Database, bot: Bot, config: Config) -> None:
     origin = message.forward_origin
     match = re.fullmatch(r"(?:https?://)?(?:t\.me/|@)(\w{4,32})/?", (message.text or "").strip())
@@ -702,6 +762,7 @@ async def channel_save(message: Message, state: FSMContext, db: Database, bot: B
 
 
 @router.callback_query(kb.SettingCb.filter(F.key == texts.LOCATION))
+@flags.right("settings")
 async def location_choose(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     await state.set_state(Setting.location)
@@ -713,6 +774,7 @@ async def location_choose(call: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.message(Setting.location, F.location)
+@flags.right("settings")
 async def location_save(message: Message, state: FSMContext, db: Database) -> None:
     db.set_setting(texts.LOCATION, f"{message.location.latitude},{message.location.longitude}")
     await state.clear()
@@ -720,11 +782,13 @@ async def location_save(message: Message, state: FSMContext, db: Database) -> No
 
 
 @router.message(Setting.location, ~F.text.startswith("/"))
+@flags.right("settings")
 async def location_needed(message: Message) -> None:
     await message.answer("Matn emas, Telegram lokatsiyasini yuboring. To'xtatish uchun: /bekor")
 
 
 @router.callback_query(kb.SettingCb.filter(F.key.in_(texts.SETTINGS)))
+@flags.right("settings")
 async def setting_choose(call: CallbackQuery, callback_data: kb.SettingCb, state: FSMContext) -> None:
     await call.answer()
     await state.set_state(Setting.value)
@@ -736,6 +800,7 @@ async def setting_choose(call: CallbackQuery, callback_data: kb.SettingCb, state
 
 
 @router.callback_query(kb.SettingClearCb.filter(F.key.in_(SETTING_KEYS)))
+@flags.right("settings")
 async def setting_clear(call: CallbackQuery, callback_data: kb.SettingClearCb, state: FSMContext, db: Database) -> None:
     await state.clear()
     db.set_setting(callback_data.key, None)
@@ -744,6 +809,7 @@ async def setting_clear(call: CallbackQuery, callback_data: kb.SettingClearCb, s
 
 
 @router.message(Setting.value, ~F.text.startswith("/"))
+@flags.right("settings")
 async def setting_save(message: Message, state: FSMContext, db: Database) -> None:
     value = (message.text or "").strip()
     if not 1 <= len(value) <= 500:
@@ -755,5 +821,6 @@ async def setting_save(message: Message, state: FSMContext, db: Database) -> Non
 
 
 @router.message(StateFilter(None, Draft, Setting), ~Command("xaridor", "start"))
-async def hint(message: Message) -> None:
-    await message.answer(HELP)
+@flags.right("any")
+async def hint(message: Message, rights: set[str]) -> None:
+    await message.answer(staff.help_text(rights))

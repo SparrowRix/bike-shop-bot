@@ -27,7 +27,7 @@ async def channel_problem(bot: Bot, owner_id: int, chat_id: int) -> str | None:
     if not me.can_post_messages:
         return "Botga kanalda «Post Messages» (xabar joylash) huquqini bering."
     if not isinstance(owner, (ChatMemberOwner, ChatMemberAdministrator)):
-        return "Siz bu kanalda administrator emassiz."
+        return "Rasta egasi bu kanalda administrator emas."
     return None
 
 

@@ -4,6 +4,8 @@ import hashlib
 import logging
 import re
 import time
+import uuid
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from aiogram import Bot
@@ -17,8 +19,9 @@ from bot.catalog import MAX_HEIGHT, MIN_HEIGHT, SECTIONS, parse_phone
 from bot.config import Config
 from bot.db import Database
 from bot.handlers.customer import notify_order
+from bot.staff import ask_team
 from bot.web import seller
-from bot.web.base import BOT, CONFIG, DB, MEDIA, fail, is_owner, read_json, row_id, telegram_user
+from bot.web.base import BOT, CONFIG, DB, MEDIA, fail, read_json, row_id, seller_rights, telegram_user
 from bot.web.media import MediaCache, cover_second
 
 log = logging.getLogger(__name__)
@@ -80,7 +83,7 @@ async def index(request: web.Request) -> web.Response:
 
 def count_visit(request: web.Request, product_id: int | None = None) -> None:
     user = telegram_user(request)
-    if user and user.id != request.app[CONFIG].owner_id:
+    if user and seller_rights(request) is None:
         request.app[DB].add_visit(user.id, product_id)
 
 
@@ -102,7 +105,7 @@ async def catalog(request: web.Request) -> web.Response:
              for key, label in texts.SETTINGS.items()]
     products = [public_product(p, videos.get(p["id"])) for p in db.shop_products()]
     return web.json_response({"sections": sections, "products": products, "terms": terms,
-                              "owner": is_owner(request)})
+                              "seller": seller_rights(request) is not None})
 
 
 async def media(request: web.Request) -> web.StreamResponse:
@@ -142,7 +145,7 @@ async def order(request: web.Request) -> web.Response:
         return fail(409, "Bu mahsulotga buyurtmangiz bor. Sotuvchi siz bilan bog'lanadi.")
     saved = db.add_order(user_id=user.id, username=user.username, name=name, phone=phone, product=product,
                          height=height, delivery=body["delivery"])
-    await notify_order(bot, config.owner_id, db, saved)
+    await notify_order(bot, config, db, saved)
     kind = "Oldindan buyurtmangiz" if saved["preorder"] else "Buyurtmangiz"
     try:
         await bot.send_message(
@@ -169,18 +172,19 @@ async def question(request: web.Request) -> web.Response:
     sender = User(id=user.id, is_bot=False, first_name=user.first_name, last_name=user.last_name)
     username = f" (@{texts.quote(user.username)})" if user.username else ""
     about = f"\nMahsulot: {texts.quote(product['name'])}" if product else ""
-    try:
+
+    async def send(chat_id: int) -> AsyncIterator[int]:
         sent = await bot.send_message(
-            request.app[CONFIG].owner_id,
+            chat_id,
             f"❓ Savol: {texts.quote(sender.full_name)}{username}{about}\n\n{texts.quote(text)}"
             "\n\nJavob berish uchun reply qiling.")
-    except TelegramAPIError:
-        log.exception("Savol sotuvchiga yetib bormadi")
+        yield sent.message_id
+
+    if not await ask_team(db, request.app[CONFIG], user.id, f"q{uuid.uuid4().hex}", send):
         return fail(502, "Savolni yuborib bo'lmadi. Birozdan keyin qayta urinib ko'ring.")
     for old in [key for key, at in asked.items() if now - at > QUESTION_PAUSE]:
         del asked[old]
     asked[user.id] = now
-    db.add_relay(sent.message_id, user.id)
     return web.json_response({"ok": True})
 
 

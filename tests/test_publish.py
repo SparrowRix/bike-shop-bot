@@ -209,7 +209,7 @@ async def test_channel_from_forward_requires_owner_rights(client, db):
     await client.press(OWNER, kb.SettingCb(key="channel"))
     client.session.owned_channels.clear()
     await client.send(OWNER, "post", forward_origin=origin)
-    assert "Siz bu kanalda administrator emassiz" in client.all_text(OWNER)
+    assert "Rasta egasi bu kanalda administrator emas" in client.all_text(OWNER)
     client.session.owned_channels.add(-100)
     await client.send(OWNER, video=VIDEO, forward_origin=origin)
     assert "channel" in db.get_settings() and db.get_video(1) is None

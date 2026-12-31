@@ -100,7 +100,7 @@ async def test_question_goes_to_seller_and_back(client):
     await client.send(ALI, "Rangi qanaqa?")
     copy = next(c for c in client.session.calls if isinstance(c, CopyMessage))
     assert (copy.chat_id, copy.from_chat_id) == (OWNER, ALI)
-    relay = client.db._one("SELECT MAX(owner_message_id) AS id FROM relays")["id"]
+    relay = client.db._one("SELECT MAX(message_id) AS id FROM seller_messages")["id"]
     await client.send(OWNER, "Qora", reply_to_message=client._message(OWNER, text="x") | {"message_id": relay})
     copy = next(c for c in client.session.calls if isinstance(c, CopyMessage))
     assert (copy.chat_id, copy.from_chat_id) == (ALI, OWNER)

@@ -1,4 +1,5 @@
 import json
+import secrets
 import sqlite3
 import time
 from contextlib import closing
@@ -43,10 +44,23 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS orders_open ON orders(product_id, status);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS relays (
-    owner_message_id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS seller_messages (
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    topic TEXT,
+    PRIMARY KEY (chat_id, message_id)
 );
+CREATE INDEX IF NOT EXISTS seller_messages_topic ON seller_messages(topic);
+CREATE TABLE IF NOT EXISTS sellers (
+    user_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    username TEXT,
+    rights TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invites (token TEXT PRIMARY KEY, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS videos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id TEXT NOT NULL,
@@ -79,6 +93,9 @@ CREATE TABLE IF NOT EXISTS views (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS direct_sales (created_at TEXT NOT NULL, product_id INTEGER NOT NULL);
 """
+
+# Sotuvchilarning o'z sinovlari hisobotga kirmaydi.
+CUSTOMERS = "user_id NOT IN (SELECT user_id FROM sellers WHERE status = 'active' UNION SELECT :owner)"
 
 PRODUCT_COLUMNS = (
     "section", "name", "type", "size", "height_min", "height_max", "color",
@@ -113,7 +130,7 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
         self._add_columns("videos", kind="TEXT NOT NULL DEFAULT 'video'", source_chat_id="INTEGER",
-                          published="INTEGER NOT NULL DEFAULT 0")
+                          published="INTEGER NOT NULL DEFAULT 0", added_by="INTEGER")
         self._add_columns("products", frame_at="REAL")
         self._add_columns("drafts", product_id="INTEGER")
 
@@ -124,6 +141,15 @@ class Database:
             for name, definition in columns.items():
                 if name not in existing:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+    def move_old_relays(self, owner_id: int) -> None:
+        """Bitta sotuvchi davridagi xabarlar egasining chatiga tegishli edi."""
+        if self._one("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'relays'"):
+            with self.conn:
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO seller_messages SELECT ?, owner_message_id, user_id, NULL FROM relays",
+                    (owner_id,))
+                self.conn.execute("DROP TABLE relays")
 
     def close(self) -> None:
         self.conn.close()
@@ -227,7 +253,7 @@ class Database:
                 self.conn.execute("INSERT OR IGNORE INTO views VALUES (?, ?, ?)", (_today(), product_id, user_id))
 
     def stats(self, days: int, owner_id: int) -> dict:
-        """Oxirgi kunlar hisobi. Sotuvchining o'z sinovlari qo'shilmaydi."""
+        """Oxirgi kunlar hisobi. Sotuvchilarning o'z sinovlari qo'shilmaydi."""
         first = datetime.now(TASHKENT).date() - timedelta(days=days - 1)
         start = datetime.combine(first, datetime.min.time(), TASHKENT).astimezone(timezone.utc).isoformat()
         args = {"day": first.isoformat(), "start": start, "owner": owner_id}
@@ -235,16 +261,16 @@ class Database:
             "SELECT count(DISTINCT user_id) AS contacts, count(*) AS orders,"
             " count(DISTINCT CASE WHEN status = 'sold' THEN user_id END) AS buyers,"
             " count(CASE WHEN status = 'sold' THEN 1 END) AS sold"
-            " FROM orders WHERE created_at >= :start AND user_id != :owner", args)
+            f" FROM orders WHERE created_at >= :start AND {CUSTOMERS}", args)
         visitors = self._one(
-            "SELECT count(DISTINCT user_id) AS visitors FROM visits WHERE day >= :day AND user_id != :owner", args)
+            f"SELECT count(DISTINCT user_id) AS visitors FROM visits WHERE day >= :day AND {CUSTOMERS}", args)
         direct = self._one("SELECT count(*) AS direct FROM direct_sales WHERE created_at >= :start", args)
         since = self._one("SELECT min(day) AS since FROM visits")
         top = self._all(
             "SELECT p.name, (SELECT count(DISTINCT user_id) FROM views"
-            "  WHERE product_id = p.id AND day >= :day AND user_id != :owner) AS views,"
+            f"  WHERE product_id = p.id AND day >= :day AND {CUSTOMERS}) AS views,"
             " (SELECT count(*) FROM orders"
-            "  WHERE product_id = p.id AND created_at >= :start AND user_id != :owner) AS orders"
+            f"  WHERE product_id = p.id AND created_at >= :start AND {CUSTOMERS}) AS orders"
             " FROM products p WHERE views > 0 OR orders > 0 ORDER BY views DESC, orders DESC, p.id DESC LIMIT 10", args)
         return totals | visitors | direct | since | {"top": top}
 
@@ -325,7 +351,7 @@ class Database:
 
     def add_video(self, *, file_id: str, unique_id: str, mime_type: str, video_url: str | None,
                   caption: str | None, queued: bool, kind: str = "video",
-                  source_chat_id: int | None = None) -> int | None:
+                  source_chat_id: int | None = None, added_by: int | None = None) -> int | None:
         """Navbatda turgan video ikkinchi marta qo'shilmaydi: bunda None qaytadi."""
         now = time.time()
         with self.conn:
@@ -333,9 +359,9 @@ class Database:
                 return None
             cursor = self.conn.execute(
                 "INSERT INTO videos (file_id, unique_id, mime_type, video_url, caption, status, next_try_at,"
-                " created_at, kind, source_chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " created_at, kind, source_chat_id, added_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (file_id, unique_id, mime_type, video_url, caption, "pending" if queued else "manual", now, now,
-                 kind, source_chat_id),
+                 kind, source_chat_id, added_by),
             )
         return cursor.lastrowid
 
@@ -485,12 +511,65 @@ class Database:
                     (key, value),
                 )
 
-    def add_relay(self, owner_message_id: int, user_id: int) -> None:
+    def add_relay(self, chat_id: int, message_id: int, user_id: int, topic: str) -> None:
+        """Sotuvchiga borgan xabar qaysi xaridorniki. Mavzu bir buyurtma yoki savolning nusxalarini bog'laydi."""
         with self.conn:
             self.conn.execute(
-                "INSERT OR REPLACE INTO relays VALUES (?, ?)", (owner_message_id, user_id)
-            )
+                "INSERT OR REPLACE INTO seller_messages VALUES (?, ?, ?, ?)", (chat_id, message_id, user_id, topic))
 
-    def relay_user(self, owner_message_id: int) -> int | None:
-        row = self._one("SELECT user_id FROM relays WHERE owner_message_id = ?", (owner_message_id,))
-        return row["user_id"] if row else None
+    def get_relay(self, chat_id: int, message_id: int) -> dict | None:
+        return self._one("SELECT user_id, topic FROM seller_messages WHERE chat_id = ? AND message_id = ?",
+                         (chat_id, message_id))
+
+    def topic_messages(self, topic: str) -> dict[int, int]:
+        """Har bir sotuvchi chatidagi shu mavzuning oxirgi xabari."""
+        rows = self._all("SELECT chat_id, max(message_id) AS id FROM seller_messages WHERE topic = ? GROUP BY chat_id",
+                         (topic,))
+        return {row["chat_id"]: row["id"] for row in rows}
+
+    # --- sotuvchilar ---
+
+    def add_invite(self, now: float, lifetime: int) -> str:
+        token = secrets.token_urlsafe(16)
+        with self.conn:
+            self.conn.execute("DELETE FROM invites WHERE created_at < ?", (now - lifetime,))
+            self.conn.execute("INSERT INTO invites VALUES (?, ?)", (token, now))
+        return token
+
+    def use_invite(self, token: str, now: float, lifetime: int) -> bool:
+        """Havola bir marta ishlaydi."""
+        with self.conn:
+            cursor = self.conn.execute("DELETE FROM invites WHERE token = ? AND created_at >= ?", (token, now - lifetime))
+        return cursor.rowcount == 1
+
+    def request_seller(self, user_id: int, name: str, username: str | None) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO sellers (user_id, name, username, created_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, username = excluded.username",
+                (user_id, name, username, _now()))
+
+    def list_sellers(self) -> list[dict]:
+        rows = self._all("SELECT * FROM sellers ORDER BY created_at, user_id")
+        return [row | {"rights": set(row["rights"].split())} for row in rows]
+
+    def get_seller(self, user_id: int) -> dict | None:
+        row = self._one("SELECT * FROM sellers WHERE user_id = ?", (user_id,))
+        return row | {"rights": set(row["rights"].split())} if row else None
+
+    def activate_seller(self, user_id: int, rights: set[str]) -> bool:
+        with self.conn:
+            cursor = self.conn.execute(
+                "UPDATE sellers SET status = 'active', rights = ? WHERE user_id = ? AND status = 'pending'",
+                (" ".join(sorted(rights)), user_id))
+        return cursor.rowcount == 1
+
+    def set_seller_rights(self, user_id: int, rights: set[str]) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE sellers SET rights = ? WHERE user_id = ?", (" ".join(sorted(rights)), user_id))
+
+    def delete_seller(self, user_id: int) -> dict | None:
+        seller = self.get_seller(user_id)
+        with self.conn:
+            self.conn.execute("DELETE FROM sellers WHERE user_id = ?", (user_id,))
+        return seller

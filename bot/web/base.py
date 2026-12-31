@@ -8,6 +8,7 @@ from aiohttp import web
 
 from bot.config import Config
 from bot.db import Database
+from bot.staff import rights_of
 from bot.web.media import MediaCache
 
 INIT_DATA_AGE = timedelta(hours=24)
@@ -33,9 +34,10 @@ def telegram_user(request: web.Request) -> WebAppUser | None:
     return data.user
 
 
-def is_owner(request: web.Request) -> bool:
+def seller_rights(request: web.Request) -> set[str] | None:
+    """So'rov yuborgan sotuvchining imkoniyatlari, sotuvchi bo'lmasa None."""
     user = telegram_user(request)
-    return user is not None and user.id == request.app[CONFIG].owner_id
+    return rights_of(request.app[DB], request.app[CONFIG], user.id) if user else None
 
 
 async def read_json(request: web.Request) -> dict:

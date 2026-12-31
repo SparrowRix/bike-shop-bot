@@ -14,12 +14,13 @@ async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     config = load_config()
     db = Database(config.db_path)
+    db.move_old_relays(config.owner_id)
     bot = create_bot(config)
     dp = create_dispatcher(config, db)
     web = None
     tasks = [asyncio.create_task(run_backups(bot, db, config))]
     try:
-        await set_commands(bot, config)
+        await set_commands(bot, config, db)
         if config.gemini_api_key:
             gemini = Gemini(config.gemini_api_key, config.gemini_model)
             tasks.append(asyncio.create_task(VideoWorker(bot, db, config, gemini).run()))

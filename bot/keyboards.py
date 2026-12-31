@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import (
     InlineKeyboardButton,
@@ -100,6 +102,16 @@ class SettingCb(CallbackData, prefix="set"):
 
 class SettingClearCb(CallbackData, prefix="setclr"):
     key: str
+
+
+class InviteCb(CallbackData, prefix="inv"):
+    pass
+
+
+class TeamCb(CallbackData, prefix="team"):
+    action: str  # open | approve | right | remove | remove_ok
+    id: int
+    right: str = ""
 
 
 def _button(text: str, data: CallbackData) -> InlineKeyboardButton:
@@ -273,3 +285,30 @@ def settings() -> InlineKeyboardMarkup:
 
 def setting_input(key: str) -> InlineKeyboardMarkup:
     return _markup([[_button("Bo'shatish", SettingClearCb(key=key))]])
+
+
+def sellers(found: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[_button(f"{'👤' if s['status'] == 'active' else '⏳'} {s['name'][:40]}",
+                     TeamCb(action="open", id=s["user_id"]))] for s in found[:90]]
+    return _markup([*rows, [_button("➕ Sotuvchi qo'shish", InviteCb())]])
+
+
+def share(link: str) -> InlineKeyboardMarkup:
+    url = f"https://t.me/share/url?url={quote(link, safe='')}"
+    return _markup([[InlineKeyboardButton(text="📤 Telegramda yuborish", url=url)]])
+
+
+def join_request(user_id: int) -> InlineKeyboardMarkup:
+    return _markup([[_button("✅ Qo'shish", TeamCb(action="approve", id=user_id)),
+                     _button("❌ Rad etish", TeamCb(action="remove_ok", id=user_id))]])
+
+
+def seller_rights(seller: dict, labels: dict[str, str]) -> InlineKeyboardMarkup:
+    rows = [[_button(f"{'✅' if key in seller['rights'] else '⬜️'} {label}",
+                     TeamCb(action="right", id=seller["user_id"], right=key))] for key, label in labels.items()]
+    return _markup([*rows, [_button("🗑 Sotuvchilikdan olish", TeamCb(action="remove", id=seller["user_id"]))]])
+
+
+def confirm_remove(user_id: int) -> InlineKeyboardMarkup:
+    return _markup([[_button("Ha, olib tashlash", TeamCb(action="remove_ok", id=user_id)),
+                     _button("Yo'q", TeamCb(action="open", id=user_id))]])

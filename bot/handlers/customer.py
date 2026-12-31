@@ -1,25 +1,24 @@
-import logging
+import uuid
+from collections.abc import AsyncIterator
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove, User
 
 from bot import keyboards as kb
-from bot import texts
+from bot import staff, texts
 from bot.catalog import SECTIONS, TYPES, parse_height, parse_phone
 from bot.config import Config
 from bot.db import Database
 from bot.handlers.common import replace_buttons
 
-log = logging.getLogger(__name__)
 router = Router(name="customer")
 
 
 async def count_visit(handler, event: Message | CallbackQuery, data: dict):
-    if event.from_user and event.from_user.id != data["config"].owner_id:
+    if event.from_user and staff.rights_of(data["db"], data["config"], event.from_user.id) is None:
         data["db"].add_visit(event.from_user.id)
     return await handler(event, data)
 
@@ -53,7 +52,7 @@ async def start_from_channel(
         await message.answer("Bu mahsulot endi sotuvda yo'q. Boshqasini tanlang:",
                              reply_markup=kb.home(config.webapp_url))
         return
-    if message.from_user.id != config.owner_id:
+    if staff.rights_of(db, config, message.from_user.id) is None:
         db.add_visit(message.from_user.id, product["id"])
     await message.answer(texts.product_card(product), reply_markup=kb.pick(product, 0, config.webapp_url))
     await message.answer("Savolingiz bo'lsa, shu yerga yozing.", reply_markup=kb.after_results(None))
@@ -217,7 +216,7 @@ async def enter_phone(message: Message, state: FSMContext, db: Database, bot: Bo
         user_id=message.from_user.id, username=message.from_user.username, name=data["name"], phone=phone,
         product=product, height=data["height"] or None, delivery=data["delivery"],
     )
-    await notify_order(bot, config.owner_id, db, order)
+    await notify_order(bot, config, db, order)
     kind = "Oldindan buyurtmangiz" if order["preorder"] else "Buyurtmangiz"
     await message.answer(
         f"✅ {kind} qabul qilindi, raqami #{order['id']}. Sotuvchi siz bilan bog'lanadi.",
@@ -225,35 +224,32 @@ async def enter_phone(message: Message, state: FSMContext, db: Database, bot: Bo
     )
 
 
-async def notify_order(bot: Bot, owner_id: int, db: Database, order: dict) -> None:
+async def notify_order(bot: Bot, config: Config, db: Database, order: dict) -> None:
     text = texts.order_card(order)
     others = [o for o in db.open_orders(order["product_id"]) if o["id"] != order["id"]]
     if others:
         listed = "\n".join(texts.order_line(o) for o in others[:10])
         text += f"\n\n⚠️ Bu mahsulotga yana {len(others)} ta ochiq buyurtma bor:\n{listed}\nKimga sotishni o'zingiz tanlaysiz."
     text += "\n\nXaridorga yozish uchun shu xabarga reply qiling."
-    try:
-        sent = await bot.send_message(owner_id, text, reply_markup=kb.order_actions(order))
-        db.add_relay(sent.message_id, order["user_id"])
-    except TelegramAPIError:
-        # Buyurtma bazada saqlangan, sotuvchi uni /buyurtmalar orqali ko'radi.
-        log.exception("Buyurtma #%s haqida sotuvchiga xabar bormadi", order["id"])
+
+    async def send(chat_id: int) -> AsyncIterator[int]:
+        yield (await bot.send_message(chat_id, text, reply_markup=kb.order_actions(order))).message_id
+
+    # Xabar bormasa ham buyurtma bazada turadi, sotuvchi uni /buyurtmalar orqali ko'radi.
+    await staff.ask_team(db, config, order["user_id"], f"o{order['id']}", send)
 
 
 # --- savollar ---
 
-async def relay_question(bot: Bot, owner_id: int, db: Database, user: User, message_id: int) -> bool:
+async def relay_question(bot: Bot, config: Config, db: Database, user: User, message_id: int) -> bool:
     username = f" (@{texts.quote(user.username)})" if user.username else ""
     header = f"❓ Savol: {texts.quote(user.full_name)}{username}\nJavob berish uchun reply qiling."
-    try:
-        intro = await bot.send_message(owner_id, header)
-        db.add_relay(intro.message_id, user.id)
-        copy = await bot.copy_message(owner_id, user.id, message_id)
-        db.add_relay(copy.message_id, user.id)
-    except TelegramAPIError:
-        log.exception("Savol sotuvchiga yetib bormadi")
-        return False
-    return True
+
+    async def send(chat_id: int) -> AsyncIterator[int]:
+        yield (await bot.send_message(chat_id, header)).message_id
+        yield (await bot.copy_message(chat_id, user.id, message_id)).message_id
+
+    return await staff.ask_team(db, config, user.id, f"q{uuid.uuid4().hex}", send)
 
 
 def relay_result(sent: bool) -> str:
@@ -270,7 +266,7 @@ async def ask_seller(call: CallbackQuery, db: Database, bot: Bot, config: Config
         return
     await call.answer()
     await replace_buttons(call)
-    sent = await relay_question(bot, config.owner_id, db, call.from_user, question.message_id)
+    sent = await relay_question(bot, config, db, call.from_user, question.message_id)
     await call.message.answer(relay_result(sent))
 
 
@@ -288,7 +284,7 @@ async def question(message: Message, db: Database, bot: Bot, config: Config) -> 
             f"<b>{texts.SETTINGS[key]}:</b> {texts.quote(answer)}", reply_markup=kb.ask_seller()
         )
         return
-    sent = await relay_question(bot, config.owner_id, db, message.from_user, message.message_id)
+    sent = await relay_question(bot, config, db, message.from_user, message.message_id)
     prefix = "Buni sotuvchi aytadi. " if key and sent else ""
     await message.answer(prefix + relay_result(sent))
 

@@ -204,7 +204,7 @@ async def test_question_and_reply(shop, client, db, add):
     assert (await shop.post("/api/question", json=body, headers=signed())).status == 200
     text = sent(client, OWNER)[0].text
     assert "Narxi &lt;tushadimi&gt;?" in text and "Route" in text and "Ali &lt;b&gt;" in text
-    assert db.relay_user(1000) == ALI
+    assert db.get_relay(OWNER, 1000)["user_id"] == ALI
     assert (await shop.post("/api/question", json=body, headers=signed())).status == 429
     assert (await shop.post("/api/question", json={"text": ""}, headers=signed(VALI))).status == 400
     client.session.fail_methods[SendMessage] = ERROR
@@ -225,7 +225,7 @@ async def test_shop_buttons_only_when_enabled(client):
     assert web_buttons(kb.home()) == [] and web_buttons(kb.pick({"id": 7, "stock": 1}, 0)) == []
     assert web_buttons(kb.home("https://x.uz")) == ["https://x.uz"]
     assert web_buttons(kb.pick({"id": 7, "stock": 1}, 0, "https://x.uz")) == ["https://x.uz/?p=7"]
-    await set_commands(client.bot, replace(CONFIG, webapp_url="https://x.uz"))
+    await set_commands(client.bot, replace(CONFIG, webapp_url="https://x.uz"), client.db)
     menus = [c for c in client.session.calls if isinstance(c, SetChatMenuButton)]
     assert menus[1].menu_button.text == "Boshqaruv"
     assert [(m.chat_id, m.menu_button.type) for m in menus] == [(None, "web_app"), (OWNER, "web_app")]

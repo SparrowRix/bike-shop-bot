@@ -18,7 +18,7 @@ CHECK_SECONDS = 600
 SENT_DAY = "backup_day"
 
 
-async def send_backup(bot: Bot, db: Database, config: Config, now: datetime) -> None:
+async def send_backup(bot: Bot, db: Database, config: Config, now: datetime, chat_id: int | None = None) -> None:
     folder = Path(config.db_path).parent / "backups"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"shop-{now:%Y-%m-%d}.db"
@@ -26,7 +26,7 @@ async def send_backup(bot: Bot, db: Database, config: Config, now: datetime) -> 
     for old in sorted(folder.glob("shop-*.db"))[:-KEEP]:
         old.unlink()
     await bot.send_document(
-        config.owner_id, FSInputFile(path), disable_notification=True,
+        chat_id or config.owner_id, FSInputFile(path), disable_notification=True,
         caption=f"🗄 Zaxira nusxa, {now:%d.%m.%Y}\nMahsulot: {products} ta, buyurtma: {orders} ta."
                 "\nIchida xaridorlar telefoni bor, faylni boshqalarga yubormang.")
 

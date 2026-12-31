@@ -1,6 +1,8 @@
 // Sotuvchi sahifalari. Umumiy yordamchilar app.js dan keladi, huquqni har so'rovda server tekshiradi.
 function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, picture, price, openLink, openShop, sections }) {
-  const TABS = { orders: "Buyurtma", products: "Mahsulot", stats: "Hisobot", terms: "Shartlar" };
+  const TABS = { orders: "Buyurtma", products: "Mahsulot", stats: "Hisobot", terms: "Sozlama" };
+  const NEEDS = { orders: ["orders"], products: ["products"], stats: ["stats"], terms: ["settings", "sellers"] };
+  const can = (right) => state.rights.includes(right);
   let state = null;
   let tab = "orders";
   let scroll = 0;
@@ -48,14 +50,17 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
   }
   function draw() {
     const waiting = { orders: state.orders.filter((o) => o.status === "new").length, products: state.drafts.length };
-    const tabs = el("div", { className: "tabs even" }, ...Object.entries(TABS).map(([key, label]) =>
+    const open = Object.keys(TABS).filter((key) => NEEDS[key].some(can));
+    if (!open.includes(tab)) tab = open[0];
+    const tabs = el("div", { className: "tabs even" }, ...open.map((key) => [key, TABS[key]]).map(([key, label]) =>
       el("button", { type: "button", ariaPressed: String(key === tab), onclick: () => { tab = key; scroll = 0; draw(); } },
         label, waiting[key] > 0 && el("span", { className: "count" }, String(waiting[key])))));
     show(null,
       el("header", { className: "head slim" }, el("div", { className: "bar" },
         el("img", { src: "static/logo.jpg", alt: "AKA MANA VELIK" }),
         el("button", { type: "button", className: "ghost", onclick: leave }, "Rastani ko'rish"))),
-      tabs, el("div", { className: "panel" }, ...{ orders, products, stats, terms }[tab]()));
+      tabs, el("div", { className: "panel" }, ...(tab ? { orders, products, stats, terms }[tab]()
+        : [el("p", { className: "empty" }, "Sizga hali imkoniyat ochilmagan. Uni rasta egasi yoqadi.")])));
     atHome = true;
     scrollTo(0, scroll);
   }
@@ -283,7 +288,7 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
       line("Raqam qoldirganlar", data.contacts, `${data.orders} ta buyurtma`),
       line("Sotib olganlar", data.buyers, `${data.sold} ta buyurtma sotilgan`),
       line("Buyurtmasiz sotilgan", data.direct, "«Sotildi» tugmasi bilan, dona"),
-      el("p", { className: "hint" }, `${day ? `Kirganlar hisobi ${day} dan boshlangan. ` : "Hali hech kim kirmagan. "}O'z sinovlaringiz qo'shilmaydi.`),
+      el("p", { className: "hint" }, `${day ? `Kirganlar hisobi ${day} dan boshlangan. ` : "Hali hech kim kirmagan. "}Sotuvchilarning o'z sinovlari qo'shilmaydi.`),
       data.top.length > 0 && el("h2", {}, "Ko'p ko'rilgan mahsulotlar"),
       ...data.top.map((p) => el("div", { className: "stat" }, el("div", {}, el("strong", {}, p.name),
         el("small", {}, `${p.orders} ta buyurtma`)), el("span", {}, `${p.views} kishi`))),
@@ -292,6 +297,9 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
 
   // --- shartlar ---
   function terms() {
+    return [...(can("sellers") ? sellers() : []), ...(can("settings") ? conditions() : [])];
+  }
+  function conditions() {
     return [
       el("h2", {}, "Xaridorga ko'rinadigan shartlar"),
       ...state.settings.map((item) => el("button", { type: "button", className: "setting", onclick: () => enter(setting, item) },
@@ -309,6 +317,62 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
       submitForm([el("label", { className: "f" }, "Xaridorga ko'rinadigan matn", text),
         el("p", { className: "hint" }, "Bo'sh qoldirsangiz, «sotuvchi aytadi» deb ko'rinadi.")], "Saqlash",
       async () => finish(await api("api/seller/setting", { key: item.key, value: text.value }))));
+  }
+
+  // --- sotuvchilar ---
+  function sellers() {
+    const about = (s) => s.status === "pending" ? "Tasdiq kutyapti"
+      : s.rights.map((right) => state.right_labels[right]).join(", ") || "Imkoniyat berilmagan";
+    return [
+      el("h2", {}, "Sotuvchilar"),
+      ...state.sellers.map((s) => el("button", { type: "button", className: "setting", onclick: () => enter(seller, s) },
+        el("strong", {}, s.name), el("span", {}, about(s)))),
+      !state.sellers.length && el("p", { className: "hint" }, "Hozircha faqat o'zingiz sotuvchisiz."),
+      el("button", { type: "button", className: "side wide", onclick: (e) => { scroll = scrollY; invite(e.currentTarget); } }, "Sotuvchi qo'shish"),
+    ].filter(Boolean);
+  }
+  async function invite(button) {
+    button.disabled = true;
+    try {
+      const { link } = await api("api/seller/team", { action: "invite" });
+      screen(home,
+        el("div", { className: "formhead" }, backButton(), el("h1", {}, "Sotuvchi qo'shish")),
+        el("div", { className: "body" },
+          el("p", {}, "Bu havolani yangi sotuvchiga yuboring. U ochgach, sizdan tasdiq so'raladi."),
+          el("p", { className: "invite" }, link),
+          el("p", { className: "hint" }, "Havola 24 soat amal qiladi va bir marta ishlaydi.")),
+        footer(el("button", { type: "button", className: "main",
+          onclick: () => openLink(`https://t.me/share/url?url=${encodeURIComponent(link)}`) }, "Telegramda yuborish")));
+    } catch (problem) {
+      toast(problem.message);
+      button.disabled = false;
+    }
+  }
+  function seller(s) {
+    const pending = s.status === "pending";
+    const send = (body, button) => act(button, "api/seller/team", { id: s.id, ...body });
+    const remove = async (button) => {
+      const text = pending ? "So'rovi rad etiladi." : "Boshqaruv unga darrov yopiladi.";
+      if (await choose(`${s.name} olib tashlansinmi?`, text, [["yes", "Olib tashlash", "main"]]) && await send({ action: "remove" }, button)) home();
+    };
+    const toggle = async (right, box) => {
+      const on = box.checked;
+      if (!await send({ action: "right", right, on }, box)) box.checked = !on;
+      box.disabled = false;
+    };
+    const refresh = () => seller(state.sellers.find((other) => other.id === s.id));
+    screen(home,
+      el("div", { className: "formhead" }, backButton(), el("h1", {}, s.name), s.username && el("p", {}, `@${s.username}`)),
+      el("div", { className: "body" },
+        ...(pending ? [el("p", {}, "Bu odam taklif havolangizni ochdi va tasdiq kutyapti. Uni tanimasangiz, rad eting.")]
+          : [el("p", { className: "hint" }, "Imkoniyat yoqilsa yoki o'chirilsa, darrov kuchga kiradi."),
+            ...Object.entries(state.right_labels).map(([right, label]) => el("label", { className: "switch" },
+              el("span", {}, label, right === "backup" && el("small", {}, "Ichida hamma xaridorlarning telefoni bor")),
+              el("input", { type: "checkbox", checked: s.rights.includes(right), onchange: (e) => toggle(right, e.currentTarget) }))),
+            el("button", { type: "button", className: "link", onclick: (e) => remove(e.currentTarget) }, "Sotuvchilikdan olish")])),
+      pending && footer(
+        el("button", { type: "button", className: "main", onclick: async (e) => { if (await send({ action: "approve" }, e.currentTarget)) refresh(); } }, "Qo'shish"),
+        el("button", { type: "button", className: "side", onclick: (e) => remove(e.currentTarget) }, "Rad etish")));
   }
 
   // Telegramga o'tib qaytganda yangi buyurtmalar ko'rinsin.

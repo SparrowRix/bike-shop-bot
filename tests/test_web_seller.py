@@ -58,9 +58,9 @@ async def test_only_owner_gets_in(shop, client, db, add, add_order, add_draft):
         assert (await shop.get("/api/seller", headers=headers)).status == 403
         assert (await shop.get("/api/seller/stats?days=7", headers=headers)).status == 403
         assert (await shop.get(f"/api/seller/draft/{draft}/cover", headers=headers)).status == 403
-        assert (await (await shop.get("/api/catalog", headers=headers)).json())["owner"] is False
+        assert (await (await shop.get("/api/catalog", headers=headers)).json())["seller"] is False
     assert dump() == before and not client.session.calls
-    assert (await (await shop.get("/api/catalog", headers=signed(OWNER))).json())["owner"] is True
+    assert (await (await shop.get("/api/catalog", headers=signed(OWNER))).json())["seller"] is True
 
 
 async def test_overview(shop, db, add, add_order, add_draft):

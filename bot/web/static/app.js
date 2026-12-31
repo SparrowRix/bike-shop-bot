@@ -267,7 +267,7 @@
       failed(problem, start);
       return;
     }
-    if (shop.owner) {
+    if (shop.seller) {
       panel = sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, picture, price, openLink,
         openShop, sections: shop.sections });
     }

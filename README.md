@@ -25,6 +25,7 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 | `/buyurtmalar` | Ochiq buyurtmalar: tasdiqlash, rad etish, olib ketildi, kelishuvni bekor qilish |
 | `/sozlamalar` | Yetkazish, kafolat, bo'lib to'lash, ish vaqti, manzil, lokatsiya, kanal |
 | `/zaxira` | Bazaning zaxira nusxasini hozir olish |
+| `/sotuvchilar` | Sotuvchi qo'shish va imkoniyatlarini belgilash (faqat egasi) |
 | `/xaridor` | Botni xaridor ko'zi bilan ko'rish |
 | `/bekor` | Boshlangan ishni to'xtatish |
 
@@ -33,7 +34,7 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 | Nomi | Ma'nosi |
 |---|---|
 | `BOT_TOKEN` | Bot tokeni |
-| `OWNER_ID` | Sotuvchining Telegram ID raqami |
+| `OWNER_ID` | Rasta egasining Telegram ID raqami |
 | `MAX_VIDEO_MB` | Video hajmi chegarasi, standart 20. Kattasi uchun "Katta videolar" qismiga qarang |
 | `GEMINI_API_KEY` | Video tahlili kaliti. Bo'sh bo'lsa, ma'lumot qo'lda kiritiladi |
 | `GEMINI_MODEL` | Standart `gemini-helium`, bepul tarifda ishlaydi |
@@ -65,7 +66,7 @@ Xaridor rastani Telegram ichida ochadi: dumaloq videolar, bo'yga mos velosipedla
 
 Videolar birinchi ochilganda Telegramdan yuklanib, `/data/media` da saqlanadi. Muqova videoning o'zidan olinadi: mahsulot eng yaxshi ko'ringan soniyani Gemini tanlaydi, bo'lmasa 1-soniya olinadi.
 
-Sotuvchi (`OWNER_ID`) mini appni ochsa, boshqaruv sahifasi chiqadi: buyurtmalar, mahsulotlar, videodan kelgan kartalar va rasta shartlari. Huquqni server Telegram imzosi bo'yicha tekshiradi. Lokatsiya va kanal faqat botdagi `/sozlamalar` da o'zgaradi.
+Sotuvchi mini appni ochsa, boshqaruv sahifasi chiqadi: buyurtmalar, mahsulotlar, videodan kelgan kartalar va rasta shartlari. Huquqni server Telegram imzosi bo'yicha tekshiradi. Lokatsiya va kanal faqat botdagi `/sozlamalar` da o'zgaradi.
 
 ## Katta videolar (20 MB dan ortiq)
 
@@ -92,13 +93,21 @@ docker compose up -d
 
 O'tgandan keyin 10 daqiqa davomida Telegram bulutiga qaytib bo'lmaydi. Yuklangan videolar 1-2 kunda o'chiriladi.
 
+## Sotuvchilar
+
+`OWNER_ID` dagi odam rasta egasi, unda hamma imkoniyat bor. U `/sotuvchilar` yoki Boshqaruvdagi "Sozlama" orqali yangi sotuvchi qo'shadi: bot 24 soatlik bir martalik havola beradi, havolani ochgan odam egasi tasdiqlagandan keyin sotuvchi bo'ladi.
+
+Har bir sotuvchiga quyidagilar alohida yoqiladi: buyurtmalar va savollar, mahsulotlar va videolar, hisobot, shartlar va kanal, zaxira nusxa. Yangi sotuvchida birinchi ikkitasi yoqilgan. Sotuvchilarni faqat egasi boshqaradi.
+
+Yangi buyurtma va savol shu imkoniyati bor hamma sotuvchiga boradi, kim javob bergani qolganlarga yoziladi.
+
 ## Hisobot
 
-Boshqaruvdagi "Hisobot" bo'limi oxirgi 7, 14 yoki 30 kunda kirganlar, raqam qoldirganlar va sotib olganlar sonini ko'rsatadi. Bir odam bir marta hisoblanadi, sotuvchining o'z sinovlari qo'shilmaydi.
+Boshqaruvdagi "Hisobot" bo'limi oxirgi 7, 14 yoki 30 kunda kirganlar, raqam qoldirganlar va sotib olganlar sonini ko'rsatadi. Bir odam bir marta hisoblanadi, sotuvchilarning o'z sinovlari qo'shilmaydi.
 
 ## Zaxira nusxa
 
-Bot har kecha soat 3 dan keyin (Toshkent vaqti) bazaning nusxasini sotuvchining shaxsiy chatiga yuboradi, oxirgi 7 tasi `/data/backups` da ham turadi. Hozir olish uchun: `/zaxira`. Nusxada xaridorlar telefoni bor. Videolar nusxaga kirmaydi, ular Telegramda saqlanadi.
+Bot har kecha soat 3 dan keyin (Toshkent vaqti) bazaning nusxasini rasta egasining shaxsiy chatiga yuboradi, oxirgi 7 tasi `/data/backups` da ham turadi. Hozir olish uchun: `/zaxira`. Nusxada xaridorlar telefoni bor. Videolar nusxaga kirmaydi, ular Telegramda saqlanadi.
 
 Tiklash (hozirgi baza yonida `.old` nomi bilan qoladi):
 

@@ -1,4 +1,4 @@
-"""Mini appning sotuvchi qismi: buyurtmalar, mahsulotlar, videodan kelgan kartalar va shartlar."""
+"""Mini appning sotuvchi qismi: buyurtmalar, mahsulotlar, videodan kelgan kartalar, shartlar va sotuvchilar."""
 
 import logging
 from functools import partial, wraps
@@ -7,12 +7,12 @@ from aiogram.exceptions import TelegramAPIError
 from aiohttp import ClientError, web
 from av import FFmpegError
 
-from bot import deals, texts
+from bot import deals, staff, texts
 from bot.catalog import BRAKES, FIELDS, LABELS, REQUIRED, SECTIONS, TYPES, empty_field, parse_field
 from bot.db import Database
 from bot.handlers.seller import missing_fields
 from bot.publish import publish_video, target_channel
-from bot.web.base import BOT, CONFIG, DB, MEDIA, fail, is_owner, read_json, row_id
+from bot.web.base import BOT, CONFIG, DB, MEDIA, fail, read_json, row_id, seller_rights, telegram_user
 from bot.web.media import cover_second
 
 log = logging.getLogger(__name__)
@@ -31,13 +31,19 @@ FORM = {
 }
 
 
-def owner_only(handler):
-    @wraps(handler)
-    async def wrapper(request: web.Request) -> web.StreamResponse:
-        if not is_owner(request):
-            return fail(403, "Bu bo'lim faqat sotuvchi uchun. Sahifani botdan qayta oching.")
-        return await handler(request)
-    return wrapper
+def allowed(right: str | None):
+    """Amalni faqat shu imkoniyati bor sotuvchiga ochadi. None: har qanday sotuvchiga."""
+    def decorator(handler):
+        @wraps(handler)
+        async def wrapper(request: web.Request) -> web.StreamResponse:
+            rights = seller_rights(request)
+            if rights is None:
+                return fail(403, "Bu bo'lim faqat sotuvchi uchun. Sahifani botdan qayta oching.")
+            if right and right not in rights:
+                return fail(403, staff.DENIED)
+            return await handler(request)
+        return wrapper
+    return decorator
 
 
 def form_values(product: dict) -> dict[str, str]:
@@ -70,7 +76,8 @@ def read_values(section: str, raw) -> dict:
     return values
 
 
-def state(db: Database) -> dict:
+def state(db: Database, rights: set[str]) -> dict:
+    """Boshqaruv ma'lumoti. Sotuvchiga ochilmagan qismlar umuman yuborilmaydi."""
     videos = db.product_videos()
     settings = db.get_settings()
     channel = texts.parse_channel(settings)
@@ -81,7 +88,7 @@ def state(db: Database) -> dict:
         "values": form_values(p),
     } for p in db.shop_products()]
     drafts = []
-    for draft in db.open_drafts():
+    for draft in db.open_drafts() if "products" in rights else []:
         target = target_channel(db, draft["video_id"])
         drafts.append({
             "id": draft["id"], "section": draft["data"]["section"], "name": draft["data"].get("name"),
@@ -90,30 +97,35 @@ def state(db: Database) -> dict:
         })
     keys = ("id", "created_at", "status", "preorder", "product_id", "product_name", "price", "name", "phone",
             "username", "height")
+    orders = db.open_orders() + db.sold_orders(10) if "orders" in rights else []
     return {
+        "rights": sorted(rights),
         "form": FORM,
         "orders": [{key: o[key] for key in keys} | {"delivery": texts.DELIVERY[o["delivery"]]}
-                   for o in db.open_orders() + db.sold_orders(10)],
+                   for o in orders],
         "products": products,
         "drafts": drafts,
         "analyzing": db.count_pending_videos(),
         "settings": [{"key": key, "label": label.split(" ", 1)[1], "value": settings.get(key, "")}
-                     for key, label in texts.SETTINGS.items()],
+                     for key, label in texts.SETTINGS.items()] if "settings" in rights else [],
         "channel": channel[1] if channel else None,
         "location": texts.LOCATION in settings,
+        "sellers": [{"id": s["user_id"], "name": s["name"], "username": s["username"], "status": s["status"],
+                     "rights": sorted(s["rights"])} for s in db.list_sellers()] if staff.MANAGE in rights else [],
+        "right_labels": staff.RIGHTS,
     }
 
 
-def done(request: web.Request, note: str) -> web.Response:
-    return web.json_response({"note": note, "state": state(request.app[DB])})
+def done(request: web.Request, note: str, **extra) -> web.Response:
+    return web.json_response({"note": note, "state": state(request.app[DB], seller_rights(request) or set()), **extra})
 
 
-@owner_only
+@allowed(None)
 async def overview(request: web.Request) -> web.Response:
-    return web.json_response(state(request.app[DB]))
+    return web.json_response(state(request.app[DB], seller_rights(request)))
 
 
-@owner_only
+@allowed("stats")
 async def stats(request: web.Request) -> web.Response:
     days = request.query.get("days")
     if days not in STAT_DAYS:
@@ -121,15 +133,21 @@ async def stats(request: web.Request) -> web.Response:
     return web.json_response(request.app[DB].stats(int(days), request.app[CONFIG].owner_id))
 
 
-@owner_only
+@allowed("orders")
 async def order_action(request: web.Request) -> web.Response:
     db, bot = request.app[DB], request.app[BOT]
     body = await read_json(request)
     order_id, action = row_id(body.get("id")), body.get("action")
+
+    async def tell_team() -> None:
+        await staff.order_changed(bot, db, request.app[CONFIG], db.get_order(order_id), action,
+                                  telegram_user(request), in_bot=False)
+
     if action in ("confirm", "sold"):
         result = db.confirm_order(order_id) if action == "confirm" else db.sell_order(order_id)
         if result != "ok":
             return fail(409, NO_STOCK if result == "no_stock" else CLOSED)
+        await tell_team()
         if action == "sold":
             return done(request, f"Buyurtma #{order_id} sotildi.")
         order = db.get_order(order_id)
@@ -143,6 +161,7 @@ async def order_action(request: web.Request) -> web.Response:
         previous = db.cancel_deal(order_id)
         if not previous:
             return fail(409, CLOSED)
+        await tell_team()
         note = f"Buyurtma #{order_id} bekor qilindi, mahsulot qoldiqqa qaytdi."
         if previous == "confirmed":  # xaridorga "olib ketishingiz mumkin" deyilgan edi
             reached = await deals.tell_cancelled(bot, db.get_order(order_id))
@@ -151,13 +170,14 @@ async def order_action(request: web.Request) -> web.Response:
     if action == "reject":
         if not db.reject_order(order_id):
             return fail(409, CLOSED)
+        await tell_team()
         reached = await deals.tell_rejected(bot, db.get_order(order_id))
         return done(request, f"Buyurtma #{order_id} rad etildi. "
                              + ("Xaridorga xabar berildi." if reached else "Xaridorga xabar bormadi."))
     return fail(400, "Noma'lum amal.")
 
 
-@owner_only
+@allowed("products")
 async def product_action(request: web.Request) -> web.Response:
     db = request.app[DB]
     body = await read_json(request)
@@ -174,7 +194,7 @@ async def product_action(request: web.Request) -> web.Response:
     return fail(400, "Noma'lum amal.")
 
 
-@owner_only
+@allowed("products")
 async def product_save(request: web.Request) -> web.Response:
     """Faqat o'zgargan maydonlar keladi: tuzatish paytida sotilgan bo'lsa, qoldiq buzilmaydi."""
     db = request.app[DB]
@@ -199,7 +219,7 @@ async def product_save(request: web.Request) -> web.Response:
     return done(request, "Mahsulot katalogga qo'shildi.")
 
 
-@owner_only
+@allowed("products")
 async def draft_action(request: web.Request) -> web.Response:
     db, bot = request.app[DB], request.app[BOT]
     body = await read_json(request)
@@ -223,7 +243,7 @@ async def draft_action(request: web.Request) -> web.Response:
     else:
         return fail(400, "Noma'lum amal.")
     # Kanalga chiqqani yoki chiqmagani haqida bot sotuvchiga o'zi yozadi.
-    answer = partial(bot.send_message, request.app[CONFIG].owner_id)
+    answer = partial(bot.send_message, telegram_user(request).id)
     try:
         await publish_video(bot, db, db.draft_video(draft_id), answer)
     except TelegramAPIError:
@@ -231,7 +251,7 @@ async def draft_action(request: web.Request) -> web.Response:
     return done(request, note)
 
 
-@owner_only
+@allowed("products")
 async def draft_cover(request: web.Request) -> web.StreamResponse:
     """Tasdiqlanmagan videoning muqovasi faqat sotuvchiga ko'rinadi."""
     db = request.app[DB]
@@ -248,7 +268,7 @@ async def draft_cover(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
 
 
-@owner_only
+@allowed("settings")
 async def setting_save(request: web.Request) -> web.Response:
     body = await read_json(request)
     key, value = body.get("key"), body.get("value")
@@ -261,7 +281,30 @@ async def setting_save(request: web.Request) -> web.Response:
     return done(request, "Saqlandi.")
 
 
+@allowed(staff.MANAGE)
+async def team_action(request: web.Request) -> web.Response:
+    """Sotuvchi qo'shish, tasdiqlash, imkoniyatini almashtirish va olib tashlash."""
+    db, bot, config = request.app[DB], request.app[BOT], request.app[CONFIG]
+    body = await read_json(request)
+    action, user_id = body.get("action"), row_id(body.get("id"))
+    if action == "invite":
+        return done(request, "Havola tayyor.", link=await staff.invite(bot, db))
+    if action == "approve":
+        seller, note = await staff.approve(bot, db, config, user_id), "sotuvchilarga qo'shildi."
+    elif action == "remove":
+        seller, note = await staff.remove(bot, db, user_id), "ro'yxatdan olindi."
+    elif action == "right" and isinstance(body.get("right"), str) and isinstance(body.get("on"), bool):
+        seller = await staff.set_right(bot, db, config, user_id, body["right"], body["on"])
+        note = "imkoniyati yoqildi." if body["on"] else "imkoniyati o'chirildi."
+    else:
+        return fail(400, "Noma'lum amal.")
+    if not seller:
+        return fail(409, "Ro'yxat o'zgargan. Sahifani qayta oching.")
+    return done(request, f"{seller['name']}: {note}")
+
+
 ROUTES = [
+    web.post("/api/seller/team", team_action),
     web.get("/api/seller", overview),
     web.get("/api/seller/stats", stats),
     web.post("/api/seller/order", order_action),
