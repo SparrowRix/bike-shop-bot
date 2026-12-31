@@ -706,7 +706,7 @@ async def location_choose(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     await state.set_state(Setting.location)
     await call.message.answer(
-        "Do'kon lokatsiyasini yuboring: 📎 → Location (Lokatsiya) → do'kon joyini tanlang."
+        "Rasta lokatsiyasini yuboring: 📎 → Location (Lokatsiya) → rasta joyini tanlang."
         " Telegram telefon ilovasida qulayroq.",
         reply_markup=kb.setting_input(texts.LOCATION),
     )

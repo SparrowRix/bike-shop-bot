@@ -1,4 +1,4 @@
-"""Tasdiqlangan videoni mahsulot ma'lumoti va buyurtma tugmasi bilan do'kon kanaliga chiqaradi."""
+"""Tasdiqlangan videoni mahsulot ma'lumoti va buyurtma tugmasi bilan rasta kanaliga chiqaradi."""
 
 import logging
 from collections.abc import Awaitable, Callable

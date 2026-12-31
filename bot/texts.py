@@ -9,7 +9,7 @@ from bot.catalog import BRAKES, FIELDS, LABELS, SECTIONS, TYPES
 quote = html.quote
 UNKNOWN = "aniqlanmadi"
 SELLER_TELLS = "sotuvchi aytadi"
-DELIVERY = {"pickup": "Do'kondan olib ketish", "delivery": "Yetkazib berish"}
+DELIVERY = {"pickup": "Rastadan olib ketish", "delivery": "Yetkazib berish"}
 
 SETTINGS = {
     "delivery": "🚚 Yetkazish",
@@ -26,7 +26,7 @@ _KEYWORDS = {
     "warranty": r"kafolat|garanti|гаранти",
     "installment": r"bo'?lib to'?la|nasiya|rassroch|muddatli|рассроч",
     "hours": r"ish vaqt|soat nech|nechagacha|nechida och",
-    "address": r"manzil|qayerda joylash|do'?kon(?:ingiz)? qayer|lokatsi|адрес",
+    "address": r"manzil|qayerda joylash|(?:do'?kon(?:ingiz)?|rasta(?:ngiz)?) qayer|lokatsi|адрес",
 }
 
 
@@ -164,7 +164,7 @@ def confirmed_text(order: dict, settings: dict[str, str]) -> str:
     if order["delivery"] == "delivery":
         lines.append("\nYetkazib berish vaqti va manzilini kelishish uchun sotuvchi siz bilan bog'lanadi.")
         return "\n".join(lines)
-    lines.append("\nBuyurtmani do'kondan olib ketishingiz mumkin.")
+    lines.append("\nBuyurtmani rastadan olib ketishingiz mumkin.")
     if "address" in settings:
         lines.append(f"Manzil: {quote(settings['address'])}")
     elif LOCATION not in settings:

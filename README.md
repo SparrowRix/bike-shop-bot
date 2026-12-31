@@ -1,6 +1,6 @@
 # bike-shop-bot
 
-Velosiped do'koni uchun Telegram bot. Xaridor velosiped, ehtiyot qism yoki aksessuar tanlab buyurtma qoldiradi, buyurtma va savollar sotuvchining Telegramiga boradi.
+Velosiped rastasi uchun Telegram bot. Xaridor velosiped, ehtiyot qism yoki aksessuar tanlab buyurtma qoldiradi, buyurtma va savollar sotuvchining Telegramiga boradi.
 
 ## Ishga tushirish
 
@@ -58,14 +58,14 @@ Botni kanalga administrator qilib, **Post Messages** huquqini bering. Sotuvchi b
 
 ## Mini app
 
-Xaridor do'konni Telegram ichida ochadi: dumaloq videolar, bo'yga mos velosipedlar, buyurtma va savol. Buyurtma sotuvchiga botdagi kabi keladi.
+Xaridor rastani Telegram ichida ochadi: dumaloq videolar, bo'yga mos velosipedlar, buyurtma va savol. Buyurtma sotuvchiga botdagi kabi keladi.
 
 1. HTTPS manzil kerak. `.env` da `WEBAPP_URL=https://manzil` ni yozing. Sahifa konteynerning 8080 portida ochiladi.
 2. Proksi (Caddy) alohida Docker tarmog'ida bo'lsa, `.env` ga `COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml` ni ham qo'shing. Tarmoq nomi `PROXY_NETWORK` da, standart qiymati `app_net`. Proksida so'rovlarni `bike-shop-bot:8080` ga yo'naltiring.
 
 Videolar birinchi ochilganda Telegramdan yuklanib, `/data/media` da saqlanadi. Muqova videoning o'zidan olinadi: mahsulot eng yaxshi ko'ringan soniyani Gemini tanlaydi, bo'lmasa 1-soniya olinadi.
 
-Sotuvchi (`OWNER_ID`) mini appni ochsa, boshqaruv sahifasi chiqadi: buyurtmalar, mahsulotlar, videodan kelgan kartalar va do'kon shartlari. Huquqni server Telegram imzosi bo'yicha tekshiradi. Lokatsiya va kanal faqat botdagi `/sozlamalar` da o'zgaradi.
+Sotuvchi (`OWNER_ID`) mini appni ochsa, boshqaruv sahifasi chiqadi: buyurtmalar, mahsulotlar, videodan kelgan kartalar va rasta shartlari. Huquqni server Telegram imzosi bo'yicha tekshiradi. Lokatsiya va kanal faqat botdagi `/sozlamalar` da o'zgaradi.
 
 ## Katta videolar (20 MB dan ortiq)
 

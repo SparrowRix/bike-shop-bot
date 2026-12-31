@@ -54,7 +54,7 @@ function sellerPanel({ el, api, apiFile, show, backButton, footer, submitForm, p
     show(null,
       el("header", { className: "head slim" }, el("div", { className: "bar" },
         el("img", { src: "static/logo.jpg", alt: "AKA MANA VELIK" }),
-        el("button", { type: "button", className: "ghost", onclick: leave }, "Do'konni ko'rish"))),
+        el("button", { type: "button", className: "ghost", onclick: leave }, "Rastani ko'rish"))),
       tabs, el("div", { className: "panel" }, ...{ orders, products, stats, terms }[tab]()));
     atHome = true;
     scrollTo(0, scroll);

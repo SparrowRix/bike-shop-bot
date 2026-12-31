@@ -39,7 +39,7 @@ class Order(StatesGroup):
     phone = State()
 
 
-HOME_TEXT = "Assalomu alaykum! Bu AKAMANAVELIK do'konining yordamchi boti.\nSizga nima kerak?"
+HOME_TEXT = "Assalomu alaykum! Bu AKAMANAVELIK rastasining yordamchi boti.\nSizga nima kerak?"
 
 
 @router.message(CommandStart(deep_link=True, magic=F.args.regexp(r"^p\d{1,12}$")))

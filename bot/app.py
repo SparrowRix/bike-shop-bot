@@ -56,7 +56,7 @@ def create_dispatcher(config: Config, db: Database) -> Dispatcher:
 
 async def set_commands(bot: Bot, config: Config) -> None:
     await bot.set_my_commands(CUSTOMER_COMMANDS)
-    shop = MenuButtonWebApp(text="Do'kon", web_app=WebAppInfo(url=config.webapp_url)) if config.webapp_url else None
+    shop = MenuButtonWebApp(text="Rasta", web_app=WebAppInfo(url=config.webapp_url)) if config.webapp_url else None
     panel = shop and shop.model_copy(update={"text": "Boshqaruv"})
     await bot.set_chat_menu_button(menu_button=shop or MenuButtonCommands())
     try:

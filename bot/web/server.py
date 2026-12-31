@@ -121,7 +121,7 @@ async def media(request: web.Request) -> web.StreamResponse:
 async def order(request: web.Request) -> web.Response:
     user = telegram_user(request)
     if not user:
-        return fail(401, "Do'konni botdan qayta oching, keyin buyurtma bering.")
+        return fail(401, "Rastani botdan qayta oching, keyin buyurtma bering.")
     body = await read_json(request)
     db, bot, config = request.app[DB], request.app[BOT], request.app[CONFIG]
     product, height = db.get_product(row_id(body.get("product"))), body.get("height")
@@ -156,7 +156,7 @@ async def order(request: web.Request) -> web.Response:
 async def question(request: web.Request) -> web.Response:
     user = telegram_user(request)
     if not user:
-        return fail(401, "Do'konni botdan qayta oching, keyin savol bering.")
+        return fail(401, "Rastani botdan qayta oching, keyin savol bering.")
     body = await read_json(request)
     text = body["text"].strip() if isinstance(body.get("text"), str) else ""
     if not 2 <= len(text) <= MAX_QUESTION:

@@ -120,7 +120,7 @@ def _open_shop(label: str, url: str) -> list[list[InlineKeyboardButton]]:
 
 
 def home(webapp_url: str = "") -> InlineKeyboardMarkup:
-    rows = _open_shop("🛍 Do'konni ochish", webapp_url)
+    rows = _open_shop("🛍 Rastani ochish", webapp_url)
     rows += [[_button(label, SectionCb(section=key))] for key, label in SECTIONS.items()]
     rows.append([_button("ℹ️ Yetkazish, kafolat, to'lov", MenuCb(action="terms"))])
     return _markup(rows)
@@ -139,7 +139,7 @@ def types(section: str, keys: list[str]) -> InlineKeyboardMarkup:
 
 def pick(product: dict, height: int, webapp_url: str = "") -> InlineKeyboardMarkup:
     label = "🛒 Tanlash" if product["stock"] else "⏳ Oldindan buyurtma"
-    rows = _open_shop("▶️ Do'konda ko'rish", webapp_url and f"{webapp_url}/?p={product['id']}")
+    rows = _open_shop("▶️ Rastada ko'rish", webapp_url and f"{webapp_url}/?p={product['id']}")
     return _markup([[_button(label, PickCb(product=product["id"], height=height))], *rows])
 
 

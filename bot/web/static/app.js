@@ -219,7 +219,7 @@
   function done(title, text) {
     homeScroll = 0;
     show(home, el("div", { className: "done" }, el("h1", {}, title), el("p", {}, text)),
-      footer(el("button", { type: "button", className: "main", onclick: home }, "Do'konga qaytish")));
+      footer(el("button", { type: "button", className: "main", onclick: home }, "Rastaga qaytish")));
   }
   function order(p) {
     let delivery = "pickup";
@@ -292,7 +292,7 @@
     home();
   }
   function failed(problem, retry) {
-    show(null, el("div", { className: "done" }, el("h1", {}, "Do'kon ochilmadi"), el("p", {}, problem.message)),
+    show(null, el("div", { className: "done" }, el("h1", {}, "Rasta ochilmadi"), el("p", {}, problem.message)),
       footer(el("button", { type: "button", className: "main", onclick: retry }, "Qayta urinish")));
   }
 
