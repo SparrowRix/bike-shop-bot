@@ -1,6 +1,8 @@
 """Mini app: sahifa, katalog, videolar va buyurtma qabul qilish."""
 
+import hashlib
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -25,6 +27,7 @@ QUESTION_PAUSE = 10  # soniya
 MAX_QUESTION = 1000
 
 ASKED = web.AppKey("asked", dict)
+PAGE = web.AppKey("page", str)
 
 HEADERS = {
     "Content-Security-Policy": (
@@ -64,8 +67,15 @@ def public_product(product: dict, video: dict | None) -> dict:
     }
 
 
-async def index(request: web.Request) -> web.StreamResponse:
-    return web.FileResponse(STATIC / "index.html")
+def index_page() -> str:
+    """Fayl manziliga versiyasini qo'shadi: Cloudflare va telefon eski faylni soatlab saqlab turadi."""
+    def add_version(match: re.Match) -> str:
+        return f"{match[0]}?v={hashlib.sha256((STATIC / match[1]).read_bytes()).hexdigest()[:12]}"
+    return re.sub(r"static/([\w.]+)", add_version, (STATIC / "index.html").read_text(encoding="utf-8"))
+
+
+async def index(request: web.Request) -> web.Response:
+    return web.Response(text=request.app[PAGE], content_type="text/html")
 
 
 def count_visit(request: web.Request, product_id: int | None = None) -> None:
@@ -177,6 +187,7 @@ async def question(request: web.Request) -> web.Response:
 def create_app(bot: Bot, db: Database, config: Config, media_folder: Path) -> web.Application:
     app = web.Application(middlewares=[common], client_max_size=16 * 1024)
     app[BOT], app[DB], app[CONFIG], app[ASKED] = bot, db, config, {}
+    app[PAGE] = index_page()
     app[MEDIA] = MediaCache(bot, media_folder)
     app[MEDIA].clean(list(db.product_videos().values()))
     app.add_routes([

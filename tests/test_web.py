@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import io
 import json
+import re
+import shutil
 import time
 from dataclasses import replace
 from urllib.parse import urlencode
@@ -17,6 +19,7 @@ from bot import keyboards as kb
 from bot.app import set_commands
 from bot.config import load_config
 from bot.gemini import clean_product
+from bot.web import server
 from bot.web.server import create_app
 from tests.conftest import ALI, CONFIG, OWNER, VALI
 
@@ -58,6 +61,18 @@ async def test_page_and_static_files(shop):
     for name in ("app.js", "app.css", "logo.jpg"):
         assert (await shop.get(f"/static/{name}")).status == 200
     assert (await shop.get("/static/../server.py")).status == 404
+
+
+async def test_changed_file_gets_new_address(shop, tmp_path, monkeypatch):
+    links = re.findall(r"static/[\w.]+\?v=\w{12}", await (await shop.get("/")).text())
+    assert [link.split("?")[0] for link in links] == ["static/app.css", "static/seller.js", "static/app.js"]
+    for link in links:
+        assert (await shop.get(f"/{link}")).status == 200
+    shutil.copytree(server.STATIC, tmp_path / "static")
+    (tmp_path / "static" / "seller.js").write_text("yangi")
+    monkeypatch.setattr(server, "STATIC", tmp_path / "static")
+    page = server.index_page()
+    assert links[0] in page and links[2] in page and links[1] not in page
 
 
 async def test_catalog_has_only_public_data(shop, db, add, add_video):
