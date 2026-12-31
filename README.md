@@ -62,7 +62,7 @@ Xaridor do'konni Telegram ichida ochadi: dumaloq videolar, bo'yga mos velosipedl
 1. HTTPS manzil kerak. `.env` da `WEBAPP_URL=https://manzil` ni yozing. Sahifa konteynerning 8080 portida ochiladi.
 2. Proksi (Caddy) alohida Docker tarmog'ida bo'lsa, `.env` ga `COMPOSE_FILE=docker-compose.yml:docker-compose.proxy.yml` ni ham qo'shing. Tarmoq nomi `PROXY_NETWORK` da, standart qiymati `app_net`. Proksida so'rovlarni `bike-shop-bot:8080` ga yo'naltiring.
 
-Videolar birinchi ochilganda Telegramdan yuklanib, `/data/media` da saqlanadi.
+Videolar birinchi ochilganda Telegramdan yuklanib, `/data/media` da saqlanadi. Muqova videoning o'zidan olinadi: mahsulot eng yaxshi ko'ringan soniyani Gemini tanlaydi, bo'lmasa 1-soniya olinadi.
 
 ## Katta videolar (20 MB dan ortiq)
 

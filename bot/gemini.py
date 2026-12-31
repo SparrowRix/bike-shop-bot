@@ -11,6 +11,7 @@ from bot.catalog import FIELDS, MAX_TEXT, SECTIONS, TYPES, parse_field
 log = logging.getLogger(__name__)
 BASE_URL = "https://generativelanguage.googleapis.com"
 MAX_PRODUCTS = 10
+MAX_SECOND = 7200
 
 
 class GeminiError(Exception):
@@ -43,10 +44,11 @@ SCHEMA = {
                     "price": _nullable("integer", "Full price in Uzbek so'm"),
                     "price_heard": _nullable("string", "The exact words or text the price was taken from"),
                     "stock": _nullable("integer", "Number of units, only if stated"),
+                    "best_second": _nullable("number", "Second of the video where the whole product is seen best"),
                     "note": _nullable("string", "Other useful stated facts, in Uzbek, under 150 characters"),
                 },
                 "required": ["section", "name", "type", "size", "color", "brake", "fits",
-                             "price", "price_heard", "stock", "note"],
+                             "price", "price_heard", "stock", "best_second", "note"],
             },
         }
     },
@@ -68,6 +70,8 @@ Rules:
 - brake is "no" only when the bike is clearly shown or said to have no brakes.
 - Parts mounted on a bike being sold are not separate products.
 - The same product shown several times is one product.
+- best_second is the moment, in seconds from the start, when the whole product is in the frame, sharp and not
+  covered by a hand. It becomes the product's cover picture.
 - If nothing is for sale (a ride, a greeting, a joke), return an empty list.
 
 Type keys by section:
@@ -93,6 +97,9 @@ def clean_product(raw: dict) -> dict | None:
             log.info("Gemini qaytargan %s maydoni yaroqsiz", field)
     if product["price"] is not None and raw.get("price_heard"):
         product["price_heard"] = str(raw["price_heard"])[:MAX_TEXT]
+    second = raw.get("best_second")
+    if type(second) in (int, float) and 0 <= second <= MAX_SECOND:
+        product["frame_at"] = round(second, 1)
     return product
 
 

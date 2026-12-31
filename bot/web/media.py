@@ -1,11 +1,37 @@
-"""Mahsulot videosi va rasmini Telegramdan bir marta yuklab, diskda saqlaydi."""
+"""Mahsulot videosini Telegramdan bir marta yuklab saqlaydi va undan muqova kadrini oladi."""
 
 import asyncio
 import re
 from collections import defaultdict
 from pathlib import Path
 
+import av
 from aiogram import Bot
+
+COVER_SIZE = 400
+DEFAULT_SECOND = 1.0  # sotuvchi odatda videoni mahsulotni to'liq ko'rsatib boshlaydi
+
+
+def save_cover(video: Path, cover: Path, second: float) -> None:
+    """Videoning shu soniyasidagi kadrni kvadrat qilib kesib saqlaydi."""
+    with av.open(str(video)) as container:
+        stream = container.streams.video[0]
+        if container.duration:
+            second = min(second, container.duration / av.time_base)
+        container.seek(int(second * av.time_base))
+        frame = None
+        for frame in container.decode(stream):
+            if frame.time is None or frame.time >= second:
+                break
+        if frame is None:
+            raise ValueError("Videoda kadr topilmadi")
+        image = frame.to_image()
+        if frame.rotation:  # telefon videosi yonboshlab yozilgan bo'lishi mumkin
+            image = image.rotate(frame.rotation, expand=True)
+    side = min(image.size)
+    left, top = (image.width - side) // 2, (image.height - side) // 2
+    image = image.crop((left, top, left + side, top + side)).resize((COVER_SIZE, COVER_SIZE))
+    image.save(cover, "JPEG", quality=85)
 
 
 class MediaCache:
@@ -16,17 +42,20 @@ class MediaCache:
 
     def path(self, video: dict, kind: str) -> Path:
         name = re.sub(r"[^\w-]", "_", video["unique_id"])
-        return self.folder / (f"{name}.mp4" if kind == "video" else f"{name}.jpg")
+        return self.folder / (f"{name}.mp4" if kind == "video" else f"{name}.{cover_second(video):.1f}.jpg")
 
     async def get(self, video: dict, kind: str) -> Path:
         path = self.path(video, kind)
         async with self.locks[path.name]:  # bir vaqtda ochgan xaridorlar uchun bitta yuklash
             if not path.exists():
-                file_id = video["file_id"] if kind == "video" else video["thumb_id"]
-                file = await self.bot.get_file(file_id, request_timeout=300)
                 part = path.with_suffix(".part")
                 try:
-                    await self.bot.download_file(file.file_path, destination=part, timeout=120)
+                    if kind == "video":
+                        file = await self.bot.get_file(video["file_id"], request_timeout=300)
+                        await self.bot.download_file(file.file_path, destination=part, timeout=120)
+                    else:
+                        source = await self.get(video, "video")
+                        await asyncio.to_thread(save_cover, source, part, cover_second(video))
                     part.replace(path)
                 finally:
                     part.unlink(missing_ok=True)
@@ -38,3 +67,7 @@ class MediaCache:
         for file in self.folder.iterdir():
             if file.is_file() and file.name not in keep:
                 file.unlink()
+
+
+def cover_second(video: dict) -> float:
+    return DEFAULT_SECOND if video["frame_at"] is None else video["frame_at"]

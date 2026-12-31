@@ -42,7 +42,7 @@
   const price = (p) => p.price === null ? "Narxini " + TELLS : String(p.price).replace(/\B(?=(\d{3})+$)/g, " ") + " so'm";
   const picture = (p) => {
     const box = el("div", { className: "pic" }, el("b", {}, p.name.slice(0, 1).toUpperCase()));
-    if (p.thumb) box.append(el("img", { src: `media/thumb/${p.id}`, alt: "", loading: "lazy", onerror: (e) => e.target.remove() }));
+    if (p.thumb) box.append(el("img", { src: p.thumb, alt: "", loading: "lazy", onerror: (e) => e.target.remove() }));
     return box;
   };
 
@@ -154,7 +154,7 @@
       onclick: () => { video.hidden = false; video.paused ? video.play().catch(() => {}) : video.pause(); } }, el("span", {}, icon("M7 4 L18 11 L7 18 Z", 26)));
     video.addEventListener("play", () => play.classList.add("playing"));
     video.addEventListener("pause", () => play.classList.remove("playing"));
-    video.hidden = p.thumb; // rasm bo'lsa, video bosilguncha yuklanmaydi
+    video.hidden = Boolean(p.thumb); // rasm bo'lsa, video bosilguncha yuklanmaydi
     video.addEventListener("error", () => { video.remove(); play.remove(); });
     box.append(video);
     disc.append(ring, play);

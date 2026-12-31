@@ -132,7 +132,6 @@ def store_video(message: Message, link: str | None, db: Database, config: Config
     video_id = db.add_video(
         file_id=file.file_id, unique_id=file.file_unique_id, mime_type=getattr(file, "mime_type", None) or "video/mp4",
         video_url=link, caption=message.caption, queued=queued, source_chat_id=video_source(message),
-        thumb_id=file.thumbnail.file_id if file.thumbnail else None,
         kind="video" if message.video else "video_note" if message.video_note else "document",
     )
     if video_id is None:

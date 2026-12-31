@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS drafts (
 
 PRODUCT_COLUMNS = (
     "section", "name", "type", "size", "height_min", "height_max", "color",
-    "brake", "fits", "price", "stock", "note", "video_url",
+    "brake", "fits", "price", "stock", "note", "video_url", "frame_at",
 )
 
 
@@ -85,7 +85,8 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
         self._add_columns("videos", kind="TEXT NOT NULL DEFAULT 'video'", source_chat_id="INTEGER",
-                          published="INTEGER NOT NULL DEFAULT 0", thumb_id="TEXT")
+                          published="INTEGER NOT NULL DEFAULT 0")
+        self._add_columns("products", frame_at="REAL")
         self._add_columns("drafts", product_id="INTEGER")
 
     def _add_columns(self, table: str, **columns: str) -> None:
@@ -150,7 +151,7 @@ class Database:
     def product_videos(self) -> dict[int, dict]:
         """Sotuvdagi mahsulot raqami va uning videosi."""
         rows = self._all(
-            "SELECT d.product_id, v.id, v.file_id, v.unique_id, v.thumb_id FROM drafts d"
+            "SELECT d.product_id, v.id, v.file_id, v.unique_id, p.frame_at FROM drafts d"
             " JOIN videos v ON v.id = d.video_id JOIN products p ON p.id = d.product_id"
             " WHERE d.status = 'saved' AND p.active = 1"
         )
@@ -254,7 +255,7 @@ class Database:
 
     def add_video(self, *, file_id: str, unique_id: str, mime_type: str, video_url: str | None,
                   caption: str | None, queued: bool, kind: str = "video",
-                  source_chat_id: int | None = None, thumb_id: str | None = None) -> int | None:
+                  source_chat_id: int | None = None) -> int | None:
         """Navbatda turgan video ikkinchi marta qo'shilmaydi: bunda None qaytadi."""
         now = time.time()
         with self.conn:
@@ -262,9 +263,9 @@ class Database:
                 return None
             cursor = self.conn.execute(
                 "INSERT INTO videos (file_id, unique_id, mime_type, video_url, caption, status, next_try_at,"
-                " created_at, kind, source_chat_id, thumb_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " created_at, kind, source_chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (file_id, unique_id, mime_type, video_url, caption, "pending" if queued else "manual", now, now,
-                 kind, source_chat_id, thumb_id),
+                 kind, source_chat_id),
             )
         return cursor.lastrowid
 

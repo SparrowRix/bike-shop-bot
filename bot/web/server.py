@@ -10,13 +10,14 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import User
 from aiogram.utils.web_app import WebAppUser, safe_parse_webapp_init_data
 from aiohttp import ClientError, web
+from av import FFmpegError
 
 from bot import texts
 from bot.catalog import MAX_HEIGHT, MIN_HEIGHT, SECTIONS, parse_phone
 from bot.config import Config
 from bot.db import Database
 from bot.handlers.customer import notify_order
-from bot.web.media import MediaCache
+from bot.web.media import MediaCache, cover_second
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -86,7 +87,7 @@ def public_product(product: dict, video: dict | None) -> dict:
         "height": height,
         "in_stock": product["stock"] > 0,
         "video": bool(video),
-        "thumb": bool(video and video["thumb_id"]),
+        "thumb": f"media/thumb/{product['id']}?t={cover_second(video):.1f}" if video else None,
         "video_url": product["video_url"],
     }
 
@@ -109,11 +110,11 @@ async def catalog(request: web.Request) -> web.Response:
 async def media(request: web.Request) -> web.StreamResponse:
     kind = request.match_info["kind"]
     video = request.app[DB].product_videos().get(int(request.match_info["product"]))
-    if not video or (kind == "thumb" and not video["thumb_id"]):
+    if not video:
         raise web.HTTPNotFound
     try:
         path = await request.app[MEDIA].get(video, kind)
-    except (TelegramAPIError, ClientError, OSError, TimeoutError):
+    except (TelegramAPIError, ClientError, OSError, TimeoutError, ValueError, FFmpegError):
         log.exception("Video #%s (%s) yuklanmadi", video["id"], kind)
         raise web.HTTPBadGateway from None
     return web.FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})

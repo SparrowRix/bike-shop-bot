@@ -1,18 +1,22 @@
 import hashlib
 import hmac
+import io
 import json
 import time
 from dataclasses import replace
 from urllib.parse import urlencode
 
+import av
 import pytest
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import GetFile, GetMe, SendMessage, SetChatMenuButton
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 from bot import keyboards as kb
 from bot.app import set_commands
 from bot.config import load_config
+from bot.gemini import clean_product
 from bot.web.server import create_app
 from tests.conftest import ALI, CONFIG, OWNER, VALI
 
@@ -36,9 +40,9 @@ async def shop(client, db, tmp_path):
 
 @pytest.fixture
 def add_video(db):
-    def _add(thumb="t", **values):
+    def _add(**values):
         video = db.add_video(file_id="f", unique_id="u/../1", mime_type="video/mp4", video_url=None, caption=None,
-                             queued=False, kind="video_note", thumb_id=thumb)
+                             queued=False, kind="video_note")
         return db.add_video_product(video, {"section": "bike", "name": "Raleigh", "stock": 3} | values)
     return _add
 
@@ -67,7 +71,7 @@ async def test_catalog_has_only_public_data(shop, db, add, add_video):
     text = await (await shop.get("/api/catalog")).text()
     data = json.loads(text)
     assert [p["name"] for p in data["products"]] == ["Raleigh", "Route"]
-    assert data["products"][0]["video"] and data["products"][0]["thumb"] and data["products"][0]["price"] is None
+    assert data["products"][0]["video"] and data["products"][0]["thumb"] == "media/thumb/3?t=1.0" and data["products"][0]["price"] is None
     assert data["products"][1]["height"] == [167, 175] and data["products"][1]["in_stock"] is False
     assert data["terms"][0] == {"label": "Yetkazish", "text": "Bepul"}
     for secret in ("-100", "41.1", "stock\":", "file_id", "Yashirin"):
@@ -82,19 +86,40 @@ async def test_media_is_downloaded_once(shop, client, add_video, db):
     assert sum(isinstance(c, GetFile) for c in client.session.calls) == 1
     part = await shop.get(f"/media/video/{product}", headers={"Range": "bytes=0-1"})  # iPhone shunday so'raydi
     assert part.status == 206 and await part.read() == b"vi"
-    assert (await shop.get(f"/media/thumb/{product}")).status == 200
     db.hide_product(product)
     assert (await shop.get(f"/media/video/{product}")).status == 404
 
 
 async def test_media_errors(shop, client, add, add_video):
     assert (await shop.get(f"/media/video/{add()}")).status == 404
-    product = add_video(thumb=None)
-    assert (await shop.get(f"/media/thumb/{product}")).status == 404
+    product = add_video()
     client.session.fail_methods[GetFile] = ERROR
     assert (await shop.get(f"/media/video/{product}")).status == 502
     client.session.fail_methods.clear()
     assert (await shop.get(f"/media/video/{product}")).status == 200
+    assert (await shop.get(f"/media/thumb/{product}")).status == 502  # fayl haqiqiy video emas
+
+
+def make_video(path, size=(120, 200)):
+    """3 soniya: birinchisi qizil, qolgani ko'k."""
+    with av.open(str(path), "w") as file:
+        stream = file.add_stream("mpeg4", rate=10)
+        stream.width, stream.height, stream.pix_fmt = *size, "yuv420p"
+        for number in range(30):
+            image = Image.new("RGB", size, "red" if number < 10 else "blue")
+            file.mux(stream.encode(av.VideoFrame.from_image(image)))
+        file.mux(stream.encode())
+
+
+@pytest.mark.parametrize("second, color", [(0.2, "red"), (2.0, "blue"), (999, "blue"), (None, "blue")])
+async def test_cover_is_taken_from_chosen_second(shop, add_video, tmp_path, second, color):
+    product = add_video(frame_at=second)
+    make_video(tmp_path / "media" / "u____1.mp4")
+    response = await shop.get(f"/media/thumb/{product}")
+    assert response.status == 200 and response.content_type == "image/jpeg"
+    image = Image.open(io.BytesIO(await response.read()))
+    red, _, blue = image.getpixel((200, 200))
+    assert image.size == (400, 400) and (red > blue) == (color == "red")
 
 
 async def test_old_media_is_removed(client, db, add_video, tmp_path):
@@ -171,11 +196,10 @@ async def test_question_and_reply(shop, client, db, add):
     assert (await shop.post("/api/question", json=body, headers=signed(VALI))).status == 502
 
 
-async def test_seller_video_keeps_thumbnail(client, db):
-    thumb = {"file_id": "rasm", "file_unique_id": "r", "width": 1, "height": 1}
-    await client.send(OWNER, video_note={"file_id": "f", "file_unique_id": "u", "length": 1, "duration": 1,
-                                         "thumbnail": thumb})
-    assert db.get_video(1)["thumb_id"] == "rasm"
+@pytest.mark.parametrize("second, saved", [(3.14, 3.1), (0, 0), (None, None), (-1, None), ("5", None), (True, None)])
+def test_best_second_becomes_cover(db, second, saved):
+    product = clean_product({"section": "acc", "name": "Qulf", "best_second": second}) | {"stock": 1}
+    assert db.get_product(db.add_product(product))["frame_at"] == saved
 
 
 def web_buttons(markup):
