@@ -13,6 +13,7 @@ from bot import texts
 from bot.config import Config
 from bot.db import Database
 from bot.gemini import Gemini, GeminiError, GeminiRetry
+from bot.publish import publish_notice
 
 log = logging.getLogger(__name__)
 IDLE_SECONDS = 3
@@ -100,9 +101,8 @@ class VideoWorker:
         """Yuborilmagan kartalar bazada qoladi va keyingi safar yana uriniladi."""
         for draft in self.db.unsent_drafts():
             try:
-                await self.bot.send_message(
-                    self.config.owner_id, texts.draft_card(draft["data"]), reply_markup=kb.video_draft(draft["id"])
-                )
+                text = texts.draft_card(draft["data"]) + publish_notice(self.db, draft["video_id"])
+                await self.bot.send_message(self.config.owner_id, text, reply_markup=kb.video_draft(draft["id"]))
             except TelegramAPIError:
                 log.warning("Tasdiqlash kartasi #%s yuborilmadi, qayta uriniladi", draft["id"])
                 return

@@ -7,7 +7,7 @@ from aiogram.types import (
 )
 
 from bot.catalog import BRAKES, FIELDS, LABELS, SECTIONS, TYPES
-from bot.texts import DELIVERY, LOCATION, SETTINGS
+from bot.texts import CHANNEL, DELIVERY, LOCATION, SETTINGS
 
 ANY = "any"
 
@@ -65,6 +65,10 @@ class DraftCb(CallbackData, prefix="drf"):
 class VideoDraftCb(CallbackData, prefix="vdr"):
     action: str  # save | edit | cancel
     id: int
+
+
+class PublishCb(CallbackData, prefix="pub"):
+    video: int
 
 
 class ManualCb(CallbackData, prefix="man"):
@@ -176,6 +180,21 @@ def video_draft(draft_id: int) -> InlineKeyboardMarkup:
     return _review(*(VideoDraftCb(action=action, id=draft_id) for action in ("save", "edit", "cancel")))
 
 
+def publish_again(video_id: int) -> InlineKeyboardMarkup:
+    return _markup([[_button("📢 Kanalga chiqarish", PublishCb(video=video_id))]])
+
+
+def order_links(bot_username: str, products: list[dict]) -> InlineKeyboardMarkup:
+    """Kanal postidagi tugmalar: xaridorni botda aynan shu mahsulotga olib boradi."""
+    return _markup([
+        [InlineKeyboardButton(
+            text="🛒 Buyurtma berish" if len(products) == 1 else f"🛒 {product['name'][:40]}",
+            url=f"https://t.me/{bot_username}?start=p{product['id']}",
+        )]
+        for product in products
+    ])
+
+
 def manual_entry(video_id: int) -> InlineKeyboardMarkup:
     return _markup([[_button("✍️ Qo'lda kiritish", ManualCb(video=video_id))]])
 
@@ -236,6 +255,7 @@ def order_actions(order: dict) -> InlineKeyboardMarkup | None:
 def settings() -> InlineKeyboardMarkup:
     rows = [[_button(label, SettingCb(key=key))] for key, label in SETTINGS.items()]
     rows.append([_button("📍 Lokatsiya", SettingCb(key=LOCATION))])
+    rows.append([_button("📢 Kanal", SettingCb(key=CHANNEL))])
     return _markup(rows)
 
 

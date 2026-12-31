@@ -2,7 +2,7 @@ import logging
 
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, ReplyKeyboardRemove, User
@@ -30,6 +30,18 @@ class Order(StatesGroup):
 
 
 HOME_TEXT = "Assalomu alaykum! Bu AKAMANAVELIK do'konining yordamchi boti.\nSizga nima kerak?"
+
+
+@router.message(CommandStart(deep_link=True, magic=F.args.regexp(r"^p\d{1,12}$")))
+async def start_from_channel(message: Message, command: CommandObject, state: FSMContext, db: Database) -> None:
+    """Kanal postidagi tugma: xaridor darrov o'sha mahsulotni ko'radi."""
+    await state.clear()
+    product = db.get_product(int(command.args[1:]))
+    if not product:
+        await message.answer("Bu mahsulot endi sotuvda yo'q. Boshqasini tanlang:", reply_markup=kb.home())
+        return
+    await message.answer(texts.product_card(product), reply_markup=kb.pick(product, 0))
+    await message.answer("Savolingiz bo'lsa, shu yerga yozing.", reply_markup=kb.after_results(None))
 
 
 @router.message(CommandStart())

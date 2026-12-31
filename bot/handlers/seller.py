@@ -1,12 +1,21 @@
 import logging
+import re
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramAPIError
-from aiogram.filters import BaseFilter, Command, CommandStart, StateFilter
+from aiogram.filters import BaseFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message, MessageOriginChannel, ReplyKeyboardRemove
+from aiogram.types import (
+    CallbackQuery,
+    Chat,
+    ChatMemberAdministrator,
+    ChatMemberUpdated,
+    Message,
+    MessageOriginChannel,
+    ReplyKeyboardRemove,
+)
 
 from bot import keyboards as kb
 from bot import texts
@@ -14,6 +23,7 @@ from bot.catalog import FIELDS, LABELS, PROMPTS, REQUIRED, SECTIONS, empty_field
 from bot.config import Config
 from bot.db import Database
 from bot.handlers.common import replace_buttons
+from bot.publish import channel_problem, publish_notice, publish_video
 
 log = logging.getLogger(__name__)
 router = Router(name="seller")
@@ -24,11 +34,11 @@ HELP = (
     "/qoshish - mahsulot qo'shish\n"
     "/mahsulotlar - katalog, qoldiq, «Sotildi»\n"
     "/buyurtmalar - ochiq buyurtmalar\n"
-    "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti, manzil, lokatsiya\n"
+    "/sozlamalar - yetkazish, kafolat, to'lov, ish vaqti, manzil, lokatsiya, kanal\n"
     "/xaridor - botni xaridor ko'zi bilan ko'rish\n"
     "/bekor - boshlangan ishni to'xtatish\n\n"
-    "Kanaldagi videoni shu yerga forward qilsangiz ham mahsulot qo'shish boshlanadi."
-    " Bot kanalda administrator bo'lsa, yangi videolarni o'zi oladi."
+    "🎬 Mahsulot videosini shu yerga yuboring: ma'lumotini o'zim ajrataman, siz tasdiqlaysiz."
+    " /sozlamalar da kanal ulangan bo'lsa, video tasdiqdan keyin kanalga ham chiqadi."
 )
 
 
@@ -40,9 +50,10 @@ class Draft(StatesGroup):
 class Setting(StatesGroup):
     value = State()
     location = State()
+    channel = State()
 
 
-SETTING_KEYS = {*texts.SETTINGS, texts.LOCATION}
+SETTING_KEYS = {*texts.SETTINGS, texts.LOCATION, texts.CHANNEL}
 
 
 class IsOwner(BaseFilter):
@@ -74,7 +85,9 @@ async def answer_customer(message: Message, target_user: int, bot: Bot) -> None:
 
 
 @router.message(CommandStart())
-async def start(message: Message, state: FSMContext) -> None:
+async def start(message: Message, command: CommandObject, state: FSMContext) -> None:
+    if command.args:
+        raise SkipHandler  # kanal postidagi tugma: mahsulotni xaridor ko'rinishida ochadi
     await state.clear()
     await message.answer(HELP)
 
@@ -103,6 +116,14 @@ def channel_link(message: Message) -> str | None:
 IS_VIDEO = F.video | F.video_note | F.document.mime_type.startswith("video/")
 
 
+def video_source(message: Message) -> int | None:
+    """Video joylangan kanal: postning o'zi yoki forward manbasi."""
+    if message.chat.type == "channel":
+        return message.chat.id
+    origin = message.forward_origin
+    return origin.chat.id if isinstance(origin, MessageOriginChannel) else None
+
+
 def store_video(message: Message, link: str | None, db: Database, config: Config) -> tuple[int | None, str]:
     """Videoni bazaga yozadi. Video raqamini (navbatda bo'lsa None) va sotuvchiga xabarni qaytaradi."""
     file = message.video or message.video_note or message.document
@@ -110,7 +131,8 @@ def store_video(message: Message, link: str | None, db: Database, config: Config
     queued = bool(config.gemini_api_key) and not too_big
     video_id = db.add_video(
         file_id=file.file_id, unique_id=file.file_unique_id, mime_type=getattr(file, "mime_type", None) or "video/mp4",
-        video_url=link, caption=message.caption, queued=queued,
+        video_url=link, caption=message.caption, queued=queued, source_chat_id=video_source(message),
+        kind="video" if message.video else "video_note" if message.video_note else "document",
     )
     if video_id is None:
         return None, "Bu video allaqachon navbatda."
@@ -135,7 +157,7 @@ async def add_from_video(message: Message, state: FSMContext, db: Database, conf
         if busy:
             await message.answer(text, reply_markup=kb.manual_entry(video_id))
             return
-        await state.update_data(video_url=link)
+        await state.update_data(video_url=link, video=video_id)
         await message.answer(f"{text}\nQaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
         return
     await message.answer(text)
@@ -151,7 +173,7 @@ async def manual_entry(call: CallbackQuery, callback_data: kb.ManualCb, state: F
     db.take_video_manually(video["id"])
     await replace_buttons(call)
     await state.clear()
-    await state.update_data(video_url=video["video_url"])
+    await state.update_data(video_url=video["video_url"], video=video["id"])
     await call.message.answer("Qaysi bo'limga qo'shamiz?", reply_markup=kb.new_product())
 
 
@@ -185,18 +207,56 @@ async def channel_video(message: Message, bot: Bot, db: Database, config: Config
         log.exception("Kanaldagi video haqida sotuvchiga xabar bormadi")
 
 
+def save_channel(db: Database, chat: Chat) -> str:
+    name = f"@{chat.username}" if chat.username else chat.title
+    db.set_setting(texts.CHANNEL, f"{chat.id}|{name}")
+    return name
+
+
+@channel_router.my_chat_member(F.chat.type == "channel")
+async def channel_rights_changed(event: ChatMemberUpdated, bot: Bot, db: Database, config: Config) -> None:
+    """Sotuvchi botni kanalga administrator qilsa, kanal o'zi ulanadi."""
+    current = texts.parse_channel(db.get_settings())
+    member = event.new_chat_member
+    can_post = isinstance(member, ChatMemberAdministrator) and bool(member.can_post_messages)
+    title = texts.quote(event.chat.title or "")
+    if current and current[0] == event.chat.id:
+        if can_post:
+            return
+        db.set_setting(texts.CHANNEL, None)
+        text = f"⚠️ Bot «{title}» kanaliga post joylay olmaydi, kanal uzildi. Qayta ulash: /sozlamalar"
+    elif event.from_user.id != config.owner_id or not isinstance(member, ChatMemberAdministrator):
+        return
+    elif current:
+        text = f"Bot «{title}» kanalida ham administrator. Videolar hozir {texts.quote(current[1])} ga chiqadi, almashtirish: /sozlamalar"
+    elif not can_post:
+        text = f"Bot «{title}» kanalida administrator, lekin post joylash huquqi yo'q. Videolar chiqishi uchun «Post Messages» ni yoqing."
+    else:
+        name = save_channel(db, event.chat)
+        text = (f"📢 {texts.quote(name)} kanali ulandi. Botga yuborgan videongiz siz tasdiqlagandan keyin"
+                " shu kanalga chiqadi. O'chirish: /sozlamalar")
+    try:
+        await bot.send_message(config.owner_id, text)
+    except TelegramAPIError:
+        log.warning("Kanal o'zgarishi haqida sotuvchiga xabar bormadi")
+
+
 # --- videodan olingan kartalar ---
 
 @router.callback_query(kb.VideoDraftCb.filter())
-async def video_draft(call: CallbackQuery, callback_data: kb.VideoDraftCb, state: FSMContext, db: Database) -> None:
+async def video_draft(
+    call: CallbackQuery, callback_data: kb.VideoDraftCb, state: FSMContext, db: Database, bot: Bot
+) -> None:
     draft = db.get_draft(callback_data.id)
     if not draft:
         await call.answer("Bu karta allaqachon yopilgan.", show_alert=True)
         return
+    video_id = db.draft_video(callback_data.id)
     if callback_data.action == "cancel":
         db.cancel_draft(callback_data.id)
         await call.answer("Bekor qilindi")
         await replace_buttons(call)
+        await publish_video(bot, db, video_id, call.message)  # shu videodan saqlangan boshqa mahsulot bo'lsa
         return
     missing = missing_fields(draft)
     if callback_data.action == "save" and not missing:
@@ -204,14 +264,23 @@ async def video_draft(call: CallbackQuery, callback_data: kb.VideoDraftCb, state
         await call.answer("Saqlandi")
         await replace_buttons(call)
         await call.message.answer(saved_text(db, product_id))
+        await publish_video(bot, db, video_id, call.message)
         return
     await call.answer()
     await state.clear()
     queue = missing if callback_data.action == "save" else []
     await state.set_data(
-        {"draft": draft, "changes": {}, "product": None, "queue": queue, "video_draft": callback_data.id}
+        {"draft": draft, "changes": {}, "product": None, "queue": queue, "video_draft": callback_data.id,
+         "video": video_id, "notice": publish_notice(db, video_id)}
     )
     await ask_next(call.message, state)
+
+
+@router.callback_query(kb.PublishCb.filter())
+async def publish_again(call: CallbackQuery, callback_data: kb.PublishCb, db: Database, bot: Bot) -> None:
+    await call.answer()
+    await replace_buttons(call)
+    await publish_video(bot, db, callback_data.video, call.message)
 
 
 def missing_fields(draft: dict) -> list[str]:
@@ -224,14 +293,16 @@ def saved_text(db: Database, product_id: int) -> str:
 
 
 @router.callback_query(StateFilter(None), kb.NewCb.filter(F.section.in_(SECTIONS)))
-async def new_section(call: CallbackQuery, callback_data: kb.NewCb, state: FSMContext) -> None:
+async def new_section(call: CallbackQuery, callback_data: kb.NewCb, state: FSMContext, db: Database) -> None:
     await call.answer()
     section = callback_data.section
-    video_url = (await state.get_data()).get("video_url")
+    data = await state.get_data()
+    video_url, video_id = data.get("video_url"), data.get("video")
     # Mos bo'y jadvaldan hisoblanadi, uni tasdiqlash kartasida tuzatish mumkin.
     queue = [f for f in FIELDS[section] if f != "height" and not (f == "video_url" and video_url)]
     draft = {"section": section, "video_url": video_url}
-    await state.set_data({"draft": draft, "changes": {}, "product": None, "queue": queue})
+    await state.set_data({"draft": draft, "changes": {}, "product": None, "queue": queue, "video": video_id,
+                          "notice": publish_notice(db, video_id)})
     await ask_next(call.message, state)
 
 
@@ -252,8 +323,9 @@ async def ask_field(message: Message, state: FSMContext, section: str, field: st
 
 async def show_review(message: Message, state: FSMContext) -> None:
     await state.set_state(Draft.review)
-    draft = (await state.get_data())["draft"]
-    await message.answer(texts.review_card(draft) + "\n\nMa'lumot to'g'rimi?", reply_markup=kb.review())
+    data = await state.get_data()
+    text = texts.review_card(data["draft"]) + data.get("notice", "") + "\n\nMa'lumot to'g'rimi?"
+    await message.answer(text, reply_markup=kb.review())
 
 
 async def store_field(message: Message, state: FSMContext, db: Database, values: dict) -> None:
@@ -327,7 +399,7 @@ async def edit_field(call: CallbackQuery, callback_data: kb.EditCb, state: FSMCo
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "save"))
-async def review_save(call: CallbackQuery, state: FSMContext, db: Database) -> None:
+async def review_save(call: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
     data = await state.get_data()
     draft, product_id = data["draft"], data["product"]
     missing = missing_fields(draft)
@@ -339,13 +411,20 @@ async def review_save(call: CallbackQuery, state: FSMContext, db: Database) -> N
     await state.clear()
     if product_id is None:
         video_draft_id = data.get("video_draft")
-        product_id = db.save_draft(video_draft_id, draft) if video_draft_id else db.add_product(draft)
+        video_id = data.get("video")
+        if video_draft_id:
+            product_id = db.save_draft(video_draft_id, draft)
+        elif video_id:
+            product_id = db.add_video_product(video_id, draft)
+        else:
+            product_id = db.add_product(draft)
         if product_id is None:
             await call.answer("Bu karta allaqachon yopilgan.", show_alert=True)
             return
         await call.answer("Saqlandi")
         await replace_buttons(call)
         await call.message.answer(saved_text(db, product_id))
+        await publish_video(bot, db, video_id, call.message)
         return
     # Faqat o'zgargan maydonlar yoziladi: tuzatish paytida sotilgan bo'lsa, qoldiq buzilmaydi.
     db.update_product(product_id, data["changes"])
@@ -359,13 +438,16 @@ async def review_save(call: CallbackQuery, state: FSMContext, db: Database) -> N
 
 
 @router.callback_query(Draft.review, kb.DraftCb.filter(F.action == "cancel"))
-async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database) -> None:
-    video_draft_id = (await state.get_data()).get("video_draft")
+async def review_cancel(call: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
+    data = await state.get_data()
+    video_draft_id = data.get("video_draft")
     if video_draft_id:
         db.cancel_draft(video_draft_id)
     await state.clear()
     await call.answer("Bekor qilindi")
     await replace_buttons(call)
+    if video_draft_id:
+        await publish_video(bot, db, data["video"], call.message)
 
 
 @router.message(Draft.review, ~F.text.startswith("/"))
@@ -573,7 +655,46 @@ async def settings(message: Message, state: FSMContext, db: Database) -> None:
 def settings_text(db: Database) -> str:
     values = db.get_settings()
     location = "belgilangan" if texts.LOCATION in values else "belgilanmagan"
-    return f"{texts.terms_text(values)}\n<b>📍 Lokatsiya:</b> {location}"
+    channel = texts.parse_channel(values)
+    return (f"{texts.terms_text(values)}\n<b>📍 Lokatsiya:</b> {location}"
+            f"\n<b>📢 Kanal:</b> {texts.quote(channel[1]) if channel else 'ulanmagan'}")
+
+
+@router.callback_query(kb.SettingCb.filter(F.key == texts.CHANNEL))
+async def channel_choose(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    await state.set_state(Setting.channel)
+    await call.message.answer(
+        "Avval botni kanalga administrator qilib, «Post Messages» huquqini bering."
+        " Keyin kanal nomini yozing, masalan @kanal, yoki kanaldan istalgan xabarni shu yerga forward qiling.",
+        reply_markup=kb.setting_input(texts.CHANNEL),
+    )
+
+
+@router.message(Setting.channel, ~F.text.startswith("/"))
+async def channel_save(message: Message, state: FSMContext, db: Database, bot: Bot, config: Config) -> None:
+    origin = message.forward_origin
+    match = re.fullmatch(r"(?:https?://)?(?:t\.me/|@)(\w{4,32})/?", (message.text or "").strip())
+    if isinstance(origin, MessageOriginChannel):
+        target = origin.chat.id
+    elif match:
+        target = f"@{match.group(1)}"
+    else:
+        await message.answer("Kanal nomini @kanal ko'rinishida yozing yoki undan xabar forward qiling.")
+        return
+    try:
+        chat = await bot.get_chat(target)
+    except TelegramAPIError:
+        await message.answer("Bunday kanal topilmadi yoki bot unga qo'shilmagan.")
+        return
+    problem = "Bu kanal emas." if chat.type != "channel" else await channel_problem(bot, config.owner_id, chat.id)
+    if problem:
+        await message.answer(problem)
+        return
+    save_channel(db, chat)
+    await state.clear()
+    await message.answer("✅ Saqlandi. Tasdiqlangan videolar shu kanalga chiqadi.\n\n" + settings_text(db),
+                         reply_markup=kb.settings())
 
 
 @router.callback_query(kb.SettingCb.filter(F.key == texts.LOCATION))
@@ -629,6 +750,6 @@ async def setting_save(message: Message, state: FSMContext, db: Database) -> Non
     await message.answer("✅ Saqlandi.\n\n" + settings_text(db), reply_markup=kb.settings())
 
 
-@router.message(StateFilter(None, Draft, Setting), ~Command("xaridor"))
+@router.message(StateFilter(None, Draft, Setting), ~Command("xaridor", "start"))
 async def hint(message: Message) -> None:
     await message.answer(HELP)

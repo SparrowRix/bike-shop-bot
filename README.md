@@ -23,7 +23,7 @@ Loglar: `docker compose logs -f`. Katalog va buyurtmalar `bot-data` volume'ida s
 | `/qoshish` yoki videoni forward qilish | Mahsulot qo'shish |
 | `/mahsulotlar` | Katalog, tuzatish, «Sotildi» |
 | `/buyurtmalar` | Ochiq buyurtmalar: tasdiqlash, rad etish, olib ketildi, kelishuvni bekor qilish |
-| `/sozlamalar` | Yetkazish, kafolat, bo'lib to'lash, ish vaqti, manzil, lokatsiya |
+| `/sozlamalar` | Yetkazish, kafolat, bo'lib to'lash, ish vaqti, manzil, lokatsiya, kanal |
 | `/xaridor` | Botni xaridor ko'zi bilan ko'rish |
 | `/bekor` | Boshlangan ishni to'xtatish |
 
@@ -50,6 +50,10 @@ Narx aniqligini tekshirish uchun papkaga videolarni va `narxlar.csv` ni (`video1
 ```sh
 docker compose run --rm -v "./videolar:/videos:ro" bot python -m bot.check_videos /videos
 ```
+
+## Kanalga chiqarish
+
+Botni kanalga administrator qilib, **Post Messages** huquqini bering. Sotuvchi buni o'zi qilsa, kanal avtomatik ulanadi, aks holda `/sozlamalar` → **Kanal** da belgilanadi. Shundan keyin botga yuborilgan video tasdiqlangach, ma'lumoti va «Buyurtma berish» tugmasi bilan kanalga chiqadi. Kanalning o'zidan olingan video qayta chiqarilmaydi.
 
 ## Katta videolar (20 MB dan ortiq)
 

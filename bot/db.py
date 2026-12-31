@@ -84,6 +84,17 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
+        self._add_columns("videos", kind="TEXT NOT NULL DEFAULT 'video'", source_chat_id="INTEGER",
+                          published="INTEGER NOT NULL DEFAULT 0")
+        self._add_columns("drafts", product_id="INTEGER")
+
+    def _add_columns(self, table: str, **columns: str) -> None:
+        """Eski bazaga keyin qo'shilgan ustunlarni qo'shadi."""
+        existing = {row["name"] for row in self._all(f"PRAGMA table_info({table})")}
+        with self.conn:
+            for name, definition in columns.items():
+                if name not in existing:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
 
     def close(self) -> None:
         self.conn.close()
@@ -230,7 +241,8 @@ class Database:
     # --- video navbati va tasdiqlanmagan kartalar ---
 
     def add_video(self, *, file_id: str, unique_id: str, mime_type: str, video_url: str | None,
-                  caption: str | None, queued: bool) -> int | None:
+                  caption: str | None, queued: bool, kind: str = "video",
+                  source_chat_id: int | None = None) -> int | None:
         """Navbatda turgan video ikkinchi marta qo'shilmaydi: bunda None qaytadi."""
         now = time.time()
         with self.conn:
@@ -238,8 +250,9 @@ class Database:
                 return None
             cursor = self.conn.execute(
                 "INSERT INTO videos (file_id, unique_id, mime_type, video_url, caption, status, next_try_at,"
-                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (file_id, unique_id, mime_type, video_url, caption, "pending" if queued else "manual", now, now),
+                " created_at, kind, source_chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (file_id, unique_id, mime_type, video_url, caption, "pending" if queued else "manual", now, now,
+                 kind, source_chat_id),
             )
         return cursor.lastrowid
 
@@ -314,11 +327,57 @@ class Database:
         with self.conn:
             if not self._close_draft(draft_id, "saved"):
                 return None
-            return self._insert_product(values)
+            product_id = self._insert_product(values)
+            self.conn.execute("UPDATE drafts SET product_id = ? WHERE id = ?", (product_id, draft_id))
+        return product_id
+
+    def add_video_product(self, video_id: int, values: dict) -> int:
+        """Videoga qo'lda kiritilgan mahsulot."""
+        with self.conn:
+            product_id = self._insert_product(values)
+            self.conn.execute(
+                "INSERT INTO drafts (video_id, data, status, product_id) VALUES (?, ?, 'saved', ?)",
+                (video_id, json.dumps(values, ensure_ascii=False), product_id),
+            )
+        return product_id
 
     def cancel_draft(self, draft_id: int) -> bool:
         with self.conn:
             return self._close_draft(draft_id, "cancelled")
+
+    # --- kanalga chiqarish ---
+
+    def draft_video(self, draft_id: int) -> int:
+        return self._one("SELECT video_id FROM drafts WHERE id = ?", (draft_id,))["video_id"]
+
+    def video_products(self, video_id: int) -> list[dict]:
+        return self._all(
+            "SELECT p.* FROM drafts d JOIN products p ON p.id = d.product_id"
+            " WHERE d.video_id = ? AND d.status = 'saved' AND p.active = 1 ORDER BY d.id",
+            (video_id,),
+        )
+
+    def claim_publication(self, video_id: int) -> bool:
+        """Video bir marta chiqadi: hamma kartalar yopilgan va kamida bitta mahsulot saqlangan bo'lsa."""
+        if not self.video_products(video_id):
+            return False
+        with self.conn:
+            cursor = self.conn.execute(
+                "UPDATE videos SET published = 1 WHERE id = ? AND published = 0 AND NOT EXISTS"
+                " (SELECT 1 FROM drafts WHERE video_id = videos.id AND status IN ('new', 'open'))",
+                (video_id,),
+            )
+        return cursor.rowcount == 1
+
+    def release_publication(self, video_id: int) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE videos SET published = 0 WHERE id = ?", (video_id,))
+
+    def set_video_link(self, product_ids: list[int], link: str) -> None:
+        with self.conn:
+            self.conn.executemany(
+                "UPDATE products SET video_url = ? WHERE id = ?", [(link, product_id) for product_id in product_ids]
+            )
 
     # --- sozlamalar va savollar ---
 

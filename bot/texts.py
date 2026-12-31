@@ -18,6 +18,7 @@ SETTINGS = {
     "hours": "🕒 Ish vaqti",
     "address": "🏠 Manzil",
 }
+CHANNEL = "channel"  # sozlamalarda "chat_id|nomi" ko'rinishida saqlanadi
 LOCATION = "location"  # sozlamalarda "kenglik,uzunlik" ko'rinishida saqlanadi
 
 _KEYWORDS = {
@@ -56,8 +57,7 @@ def field_text(product: dict, field: str) -> str | None:
     return quote(str(value))
 
 
-def product_card(product: dict) -> str:
-    """Xaridorga ko'rinadigan karta."""
+def product_facts(product: dict) -> str:
     lines = [f"<b>{quote(product['name'])}</b>", f"Narxi: <b>{price_text(product['price'])}</b>"]
     for field in ("type", "size", "color", "note"):
         value = field_text(product, field)
@@ -76,10 +76,34 @@ def product_card(product: dict) -> str:
     if product["section"] == "part":
         fits = field_text(product, "fits")
         lines.append(f"Mosligi: {fits}" if fits else "⚠️ Qaysi velosipedga mosligi noma'lum, sotuvchidan so'rang")
+    return "\n".join(lines)
+
+
+def product_card(product: dict) -> str:
+    """Xaridorga ko'rinadigan karta."""
+    lines = [product_facts(product)]
     lines.append("✅ Sotuvda bor" if product["stock"] else "⏳ Hozir qolmagan, oldindan buyurtma berish mumkin")
     if product["video_url"]:
         lines.append(f'<a href="{quote(product["video_url"])}">▶️ Videoni ko\'rish</a>')
     return "\n".join(lines)
+
+
+def channel_post(products: list[dict]) -> str:
+    ending = "\n\n🛒 Buyurtma va savollar uchun pastdagi tugmani bosing."
+    text = ""
+    for product in products:
+        block = ("\n\n" if text else "") + product_facts(product)
+        if len(text + block + ending) > 4096:  # Telegram xabari chegarasi
+            break
+        text += block
+    return text + ending
+
+
+def parse_channel(settings: dict[str, str]) -> tuple[int, str] | None:
+    if CHANNEL not in settings:
+        return None
+    chat_id, name = settings[CHANNEL].split("|", 1)
+    return int(chat_id), name
 
 
 def review_card(product: dict) -> str:
